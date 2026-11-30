@@ -59,6 +59,9 @@ Pak se na nástěnce přesune do **Připraveno**.
   podle priority.
 - **Cíl sprintu**: jedna věta v README nástěnky (iterace popis nemají) („Vánoční vzhled od 1. adventu, stanoviště
   v detailu spojení“).
+- **Sprint hotový dřív:** uzavře se hned a další sprint začne předčasně. Konec jeho iterace
+  na nástěnce zůstává, předčasný začátek se poznamená v README nástěnky. Sprint tak může být
+  delší než 2 týdny, rozsah se podle toho plánuje.
 
 ## 4. Vývoj
 
@@ -83,6 +86,9 @@ Pak se na nástěnce přesune do **Připraveno**.
 - issue je zavřená commitem a na nástěnce je **Hotovo**.
 
 ## 5. Konec sprintu
+
+Vydávat lze i během sprintu, jakmile je story hotová podle Definition of Done (Sprint 2
+vyšel ve verzích 0.8.0–0.11.0). Na konci sprintu se pak vydá jen to, co ještě nevyšlo.
 
 1. Zvýšit `version` v `Cargo.toml` (nové funkce → minor, jen opravy → patch).
 2. Kontrolní bod na iPhonu pro story sprintu.
