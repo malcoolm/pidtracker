@@ -128,6 +128,9 @@ pub struct Ride {
     /// Poznámka k jízdě (volný text); prázdná = žádná.
     #[serde(default)]
     pub note: String,
+    /// Výbava vozu z realtime feedu jako [`Equipment::to_tokens`]; prázdná = neznámá (#17).
+    #[serde(default)]
+    pub equipment: String,
 }
 
 impl Ride {
@@ -157,11 +160,83 @@ pub fn known_plate(rides: &[Ride], vehicle: &str) -> Option<String> {
         .map(|r| r.license_plate.trim().to_string())
 }
 
-/// Po změně čísla vozu: SPZ podle jiných jízd nového vozu, jinak prázdná
-/// (původní SPZ patřila jinému vozu).
+/// Po změně čísla vozu: SPZ a výbava podle jiných jízd nového vozu, jinak prázdné
+/// (původní patřily jinému vozu).
 pub fn on_vehicle_changed(ride: &mut Ride, all: &[Ride]) {
     let others: Vec<Ride> = all.iter().filter(|r| r.id != ride.id).cloned().collect();
     ride.license_plate = known_plate(&others, &ride.vehicle).unwrap_or_default();
+    on_vehicle_changed_equipment(ride, all);
+}
+
+/// Po změně čísla vozu jen výbava (#17): podle jiných jízd nového vozu, jinak prázdná.
+/// Pro případ, kdy uživatel SPZ zadal ručně a ta se přepisovat nemá.
+pub fn on_vehicle_changed_equipment(ride: &mut Ride, all: &[Ride]) {
+    ride.equipment = all
+        .iter()
+        .filter(|r| r.id != ride.id && !r.deleted && !r.equipment.trim().is_empty())
+        .filter(|r| !ride.vehicle.trim().is_empty() && r.vehicle.trim() == ride.vehicle.trim())
+        .max_by_key(|r| r.board_time)
+        .map(|r| r.equipment.trim().to_string())
+        .unwrap_or_default();
+}
+
+/// Bezbariérovost a výbava vozu (#17); `None` = feed údaj neuvádí.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Equipment {
+    pub wheelchair: Option<bool>,
+    pub air_conditioned: Option<bool>,
+    pub usb_chargers: Option<bool>,
+}
+
+/// (token „má“, token „nemá“, ikona, text „má“, text „nemá“) pro wheelchair, AC, USB.
+const EQUIPMENT_ITEMS: [(&str, &str, &str, &str, &str); 3] = [
+    ("wheelchair", "no-wheelchair", "♿", "bezbariérový", "bez bezbariérového přístupu"),
+    ("ac", "no-ac", "❄", "klimatizace", "bez klimatizace"),
+    ("usb", "no-usb", "🔌", "USB nabíječky", "bez USB nabíječek"),
+];
+
+impl Equipment {
+    fn values(&self) -> [Option<bool>; 3] {
+        [self.wheelchair, self.air_conditioned, self.usb_chargers]
+    }
+
+    fn items(&self) -> impl Iterator<Item = (bool, (&'static str, &'static str, &'static str, &'static str, &'static str))> {
+        self.values().into_iter().zip(EQUIPMENT_ITEMS).filter_map(|(v, item)| v.map(|v| (v, item)))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Equipment::default()
+    }
+
+    /// Text do sloupce tabulky: `wheelchair,ac,no-usb`; neznámé údaje se vynechají.
+    pub fn to_tokens(&self) -> String {
+        self.items().map(|(v, (yes, no, ..))| if v { yes } else { no }).collect::<Vec<_>>().join(",")
+    }
+
+    /// Opak [`Self::to_tokens`]; neznámé tokeny se přeskočí.
+    pub fn from_tokens(s: &str) -> Self {
+        let mut e = Equipment::default();
+        for t in s.split(',').map(str::trim) {
+            let field = match t.strip_prefix("no-").unwrap_or(t) {
+                "wheelchair" => &mut e.wheelchair,
+                "ac" => &mut e.air_conditioned,
+                "usb" => &mut e.usb_chargers,
+                _ => continue,
+            };
+            *field = Some(!t.starts_with("no-"));
+        }
+        e
+    }
+
+    /// Ikony jen toho, co vůz má: „♿❄🔌“.
+    pub fn icons(&self) -> String {
+        self.items().filter(|(v, _)| *v).map(|(_, (_, _, icon, ..))| icon).collect()
+    }
+
+    /// Řádky detailu vozu: „♿ bezbariérový“, „❄ bez klimatizace“ …; neznámé se vynechají.
+    pub fn lines_cs(&self) -> Vec<String> {
+        self.items().map(|(v, (_, _, icon, yes, no))| format!("{icon} {}", if v { yes } else { no })).collect()
+    }
 }
 
 /// Doplní prázdnou SPZ podle dřívějších jízd stejného vozu. Vrací, zda se něco změnilo.
@@ -214,6 +289,7 @@ pub(crate) mod tests {
             operator: "Dopravní podnik hl. m. Prahy, akciová společnost".into(),
             license_plate: String::new(),
             note: String::new(),
+            equipment: String::new(),
         }
     }
 
@@ -333,5 +409,69 @@ mod vehicle_change_tests {
         v.as_object_mut().unwrap().remove("note");
         let r: Ride = serde_json::from_value(v).unwrap();
         assert_eq!(r.note, "");
+    }
+}
+
+#[cfg(test)]
+mod equipment_tests {
+    use super::*;
+
+    const ALL: Equipment = Equipment { wheelchair: Some(true), air_conditioned: Some(true), usb_chargers: Some(false) };
+
+    #[test]
+    fn tokens_round_trip() {
+        assert_eq!(ALL.to_tokens(), "wheelchair,ac,no-usb");
+        assert_eq!(Equipment::from_tokens("wheelchair,ac,no-usb"), ALL);
+        assert_eq!(Equipment::default().to_tokens(), "");
+        assert_eq!(Equipment::from_tokens(""), Equipment::default());
+        let no = Equipment { wheelchair: Some(false), air_conditioned: Some(false), usb_chargers: Some(true) };
+        assert_eq!(no.to_tokens(), "no-wheelchair,no-ac,usb");
+        assert_eq!(Equipment::from_tokens(" no-wheelchair , usb ,neznámé"), Equipment { usb_chargers: Some(true), ..no.only_wheelchair() });
+    }
+
+    #[test]
+    fn icons_only_what_vehicle_has() {
+        assert_eq!(ALL.icons(), "♿❄");
+        assert_eq!(Equipment::default().icons(), "");
+        assert_eq!(Equipment { usb_chargers: Some(true), ..Equipment::default() }.icons(), "🔌");
+    }
+
+    #[test]
+    fn lines_say_yes_and_no() {
+        assert_eq!(ALL.lines_cs(), vec!["♿ bezbariérový", "❄ klimatizace", "🔌 bez USB nabíječek"]);
+        let no = Equipment { wheelchair: Some(false), air_conditioned: Some(false), usb_chargers: Some(true) };
+        assert_eq!(no.lines_cs(), vec!["♿ bez bezbariérového přístupu", "❄ bez klimatizace", "🔌 USB nabíječky"]);
+        assert!(Equipment::default().lines_cs().is_empty());
+        assert!(Equipment::default().is_empty());
+        assert!(!ALL.is_empty());
+    }
+
+    impl Equipment {
+        fn only_wheelchair(self) -> Self {
+            Equipment { wheelchair: self.wheelchair, ..Equipment::default() }
+        }
+    }
+
+    fn ride(id: &str, vehicle: &str, equipment: &str, start: &str) -> Ride {
+        let mut r = tests::sample_ride();
+        r.id = id.into();
+        r.vehicle = vehicle.into();
+        r.equipment = equipment.into();
+        r.board_time = chrono::DateTime::parse_from_rfc3339(start).unwrap();
+        r
+    }
+
+    #[test]
+    fn vehicle_change_takes_known_equipment_or_clears() {
+        let all = vec![
+            ride("a", "9100", "wheelchair,ac", "2026-11-01T08:00:00+01:00"),
+            ride("b", "9100", "wheelchair,ac,usb", "2026-11-02T08:00:00+01:00"),
+        ];
+        let mut r = ride("c", "9100", "no-wheelchair", "2026-11-03T08:00:00+01:00");
+        on_vehicle_changed(&mut r, &all);
+        assert_eq!(r.equipment, "wheelchair,ac,usb");
+        r.vehicle = "1234".into();
+        on_vehicle_changed(&mut r, &all);
+        assert_eq!(r.equipment, "");
     }
 }

@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeZone};
 use leptos::prelude::*;
-use pid_core::ride::{Ride, RideStatus, RouteKind, on_vehicle_changed};
+use pid_core::ride::{Equipment, Ride, RideStatus, RouteKind, on_vehicle_changed, on_vehicle_changed_equipment};
 use pid_core::time::TZ;
 use pid_core::timetable::query::DepartureSource;
 
@@ -20,6 +20,12 @@ fn to_input(t: &DateTime<FixedOffset>) -> String {
 fn from_input(s: &str) -> Option<DateTime<FixedOffset>> {
     let naive = NaiveDateTime::parse_from_str(s, INPUT_FMT).ok()?;
     TZ.from_local_datetime(&naive).earliest().map(|t| t.fixed_offset())
+}
+
+/// „♿ bezbariérový · ❄ klimatizace · 🔌 bez USB nabíječek“ z uložené výbavy (#17); neznámá → `None`.
+fn equipment_text(tokens: &str) -> Option<String> {
+    let lines = Equipment::from_tokens(tokens).lines_cs();
+    (!lines.is_empty()).then(|| lines.join(" · "))
 }
 
 #[component]
@@ -40,6 +46,7 @@ pub fn Edit(id: String) -> impl IntoView {
     let plate = RwSignal::new(ride.license_plate.clone());
     let note = RwSignal::new(ride.note.clone());
     let operator = RwSignal::new(ride.operator.clone());
+    let equipment = equipment_text(&ride.equipment);
     let kind = RwSignal::new(ride.route_type);
     let board_time = RwSignal::new(to_input(&ride.board_time));
     let alight_time = RwSignal::new(ride.alight_time.as_ref().map(to_input).unwrap_or_default());
@@ -137,9 +144,14 @@ pub fn Edit(id: String) -> impl IntoView {
         let plate_touched = new_plate != r.license_plate;
         r.vehicle = new_vehicle;
         r.license_plate = new_plate;
-        // Jiný vůz → SPZ podle nového vozu, pokud ji uživatel v téže úpravě sám nepřepsal.
-        if vehicle_changed && !plate_touched {
-            state.rides.with_untracked(|all| on_vehicle_changed(&mut r, all));
+        // Jiný vůz → SPZ podle nového vozu, pokud ji uživatel v téže úpravě sám nepřepsal;
+        // výbava z feedu patřila původnímu vozu, takže se převezme vždy (#17).
+        if vehicle_changed {
+            if plate_touched {
+                state.rides.with_untracked(|all| on_vehicle_changed_equipment(&mut r, all));
+            } else {
+                state.rides.with_untracked(|all| on_vehicle_changed(&mut r, all));
+            }
         }
         r.operator = operator.get_untracked().trim().to_string();
         r.note = note.get_untracked().trim().to_string();
@@ -201,6 +213,7 @@ pub fn Edit(id: String) -> impl IntoView {
                 <input type="text" inputmode="numeric" prop:value=move || vehicle.get()
                     on:input=move |ev| vehicle.set(event_target_value(&ev)) />
             </label>
+            {equipment.map(|t| view! { <p class="muted small">"Výbava: " {t}</p> })}
             <label>"SPZ"
                 <input type="text" autocapitalize="characters" placeholder="např. 1AB 2345" prop:value=move || plate.get()
                     on:input=move |ev| plate.set(event_target_value(&ev)) />
@@ -255,6 +268,7 @@ fn ReadOnly(ride: Ride) -> impl IntoView {
                 {ride.alight_time.as_ref().map(|t| format!(", {}", fmt(t)))}</p>
             {ride.duration_minutes().filter(|m| *m >= 0).map(|m| view! { <p>"Doba: " {duration_label(m)}</p> })}
             {(!ride.vehicle.is_empty()).then(|| view! { <p>"Vůz: " {ride.vehicle.clone()}</p> })}
+            {equipment_text(&ride.equipment).map(|t| view! { <p>"Výbava: " {t}</p> })}
             {(!ride.license_plate.is_empty()).then(|| view! { <p>"SPZ: " {ride.license_plate.clone()}</p> })}
             {(!ride.operator.is_empty()).then(|| view! { <p>"Dopravce: " {ride.operator.clone()}</p> })}
             {(!ride.note.trim().is_empty()).then(|| view! { <p class="note-text">"Poznámka: " {ride.note.clone()}</p> })}

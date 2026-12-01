@@ -302,6 +302,7 @@ pub fn Board(group: Option<u32>) -> impl IntoView {
             operator: String::new(),
             license_plate: String::new(),
             note: String::new(),
+            equipment: String::new(),
         };
         if let (Some(ix), Some(g)) = (&ix, group) {
             ride.board_stop_name = ix.tt.group_name(g).to_string();

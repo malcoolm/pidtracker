@@ -113,9 +113,18 @@ pub fn RideRow(ride: Ride) -> impl IntoView {
     };
     let duration = ride.duration_minutes().filter(|m| *m >= 0).map(duration_label);
     let unfinished = ride.status == RideStatus::InProgress;
-    let vehicle = (!ride.vehicle.is_empty()).then(|| match ride.license_plate.trim() {
-        "" => ride.vehicle.clone(),
-        plate => format!("{} · {plate}", ride.vehicle),
+    let vehicle = (!ride.vehicle.is_empty()).then(|| {
+        let mut v = match ride.license_plate.trim() {
+            "" => ride.vehicle.clone(),
+            plate => format!("{} · {plate}", ride.vehicle),
+        };
+        // Ikony výbavy jen toho, co vůz má: „vůz 8758 ♿❄“ (#17).
+        let icons = pid_core::ride::Equipment::from_tokens(&ride.equipment).icons();
+        if !icons.is_empty() {
+            v.push(' ');
+            v.push_str(&icons);
+        }
+        v
     });
     let has_note = !ride.note.trim().is_empty();
     view! {

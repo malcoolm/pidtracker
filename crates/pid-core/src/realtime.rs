@@ -7,6 +7,8 @@ use std::collections::HashMap;
 
 use prost::Message;
 
+use crate::ride::Equipment;
+
 pub const VEHICLE_POSITIONS_URL: &str = "https://api.golemio.cz/v2/vehiclepositions/gtfsrt/vehicle_positions.pb";
 /// Zpoždění jedoucích spojů (~1,3 MB, bez komprese) – stahovat střídmě.
 pub const TRIP_UPDATES_URL: &str = "https://api.golemio.cz/v2/vehiclepositions/gtfsrt/trip_updates.pb";
@@ -135,19 +137,78 @@ pub struct VehicleDescriptor {
     pub id: Option<String>,
     #[prost(string, optional, tag = "2")]
     pub label: Option<String>,
+    /// GTFS-RT `WheelchairAccessible`: 2 = bezbariérový, 3 = ne, 0/1 = neuvedeno.
+    #[prost(int32, optional, tag = "4")]
+    pub wheelchair_accessible: Option<i32>,
+    /// Rozšíření Golemia (pole 1003) s výbavou vozu.
+    #[prost(message, optional, tag = "1003")]
+    pub golemio: Option<GolemioVehicle>,
+}
+
+/// Rozšíření Golemia k popisu vozu (ověřeno na živém feedu 2026-12-01, #17).
+#[derive(Clone, PartialEq, Message)]
+pub struct GolemioVehicle {
+    /// JSON `{"airConditioned":true,"usbChargers":false}`; metro a vlaky ho nemají.
+    #[prost(string, optional, tag = "2")]
+    pub equipment_json: Option<String>,
 }
 
 /// Evidenční číslo vozu z popisu vozidla: `label`, jinak přípona `service-<x>-<číslo>`.
-fn vehicle_label(v: VehicleDescriptor) -> Option<String> {
+fn vehicle_label(v: &VehicleDescriptor) -> Option<String> {
     v.label
+        .clone()
         .filter(|l| !l.trim().is_empty())
         // Jen `service-<x>-<číslo vozu>`; `metro-…` (pořadí soupravy) a `train-…` (číslo vlaku) nejsou čísla vozů.
         .or_else(|| {
-            v.id.filter(|id| id.starts_with("service-"))
+            v.id.as_deref()
+                .filter(|id| id.starts_with("service-"))
                 .and_then(|id| id.rsplit('-').next().map(str::to_string))
         })
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+/// Hodnota `true`/`false` klíče z plochého JSON objektu; jinak `None`.
+fn json_bool(json: &str, key: &str) -> Option<bool> {
+    let rest = json.split(&format!("\"{key}\"")).nth(1)?.trim_start().strip_prefix(':')?.trim_start();
+    if rest.starts_with("true") {
+        Some(true)
+    } else if rest.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// (klimatizace, USB nabíječky) z JSON rozšíření Golemia.
+pub(crate) fn equipment_from_json(json: &str) -> (Option<bool>, Option<bool>) {
+    (json_bool(json, "airConditioned"), json_bool(json, "usbChargers"))
+}
+
+/// Bezbariérovost a výbava vozu z popisu vozidla (#17).
+fn vehicle_equipment(v: &VehicleDescriptor) -> Equipment {
+    let (air_conditioned, usb_chargers) =
+        v.golemio.as_ref().and_then(|g| g.equipment_json.as_deref()).map_or((None, None), equipment_from_json);
+    let wheelchair = match v.wheelchair_accessible {
+        Some(2) => Some(true),
+        Some(3) => Some(false),
+        _ => None,
+    };
+    Equipment { wheelchair, air_conditioned, usb_chargers }
+}
+
+/// Označení soupravy, která nemá evidenční číslo vozu (#17): `metro-A-1-1` → „metro A, pořadí
+/// soupravy 1“, `train-9931` → „vlak č. 9931“. Ostatní → `None`.
+pub fn vehicle_ref_cs(vehicle_id: &str) -> Option<String> {
+    let mut parts = vehicle_id.split('-');
+    match parts.next()? {
+        "metro" => {
+            let (line, run) = (parts.next().filter(|s| !s.is_empty())?, parts.next().filter(|s| !s.is_empty())?);
+            Some(format!("metro {line}, pořadí soupravy {run}"))
+        }
+        "train" => parts.next().filter(|s| !s.is_empty()).map(|n| format!("vlak č. {n}")),
+        _ => None,
+    }
 }
 
 /// Evidenční číslo vozu, který právě jede spojem `trip_id` (GTFS trip_id ze statických dat).
@@ -161,7 +222,7 @@ pub fn vehicle_for_trip(feed: &[u8], trip_id: &str) -> Option<String> {
         if vp.trip?.trip_id.as_deref() != Some(trip_id) {
             return None;
         }
-        vehicle_label(vp.vehicle?)
+        vehicle_label(&vp.vehicle?)
     })
 }
 
@@ -174,6 +235,10 @@ pub struct VehicleFix {
     /// Pořadí poslední dosažené zastávky (GTFS `stop_sequence`, u PID 1..n); viz [`place_vehicle`].
     pub stop_sequence: Option<u32>,
     pub timestamp: Option<i64>,
+    /// Bezbariérovost a výbava vozu (#17).
+    pub equipment: Equipment,
+    /// `vehicle.id` z feedu (`service-3-5094`, `metro-A-1-1`, `train-9931`); viz [`vehicle_ref_cs`].
+    pub vehicle_id: Option<String>,
 }
 
 /// Poloha vozu jedoucího spojem `trip_id`; `None` = spoj ve feedu není nebo nemá polohu.
@@ -194,11 +259,13 @@ pub fn parse_vehicle_fixes(feed: &[u8]) -> HashMap<String, VehicleFix> {
         let Some(vp) = e.vehicle else { continue };
         let (Some(trip), Some(pos)) = (vp.trip.and_then(|t| t.trip_id), vp.position) else { continue };
         out.entry(trip).or_insert_with(|| VehicleFix {
-            label: vp.vehicle.and_then(vehicle_label),
+            label: vp.vehicle.as_ref().and_then(vehicle_label),
             lat: f64::from(pos.latitude),
             lon: f64::from(pos.longitude),
             stop_sequence: vp.current_stop_sequence,
             timestamp: vp.timestamp.and_then(|t| i64::try_from(t).ok()),
+            equipment: vp.vehicle.as_ref().map(vehicle_equipment).unwrap_or_default(),
+            vehicle_id: vp.vehicle.and_then(|v| v.id),
         });
     }
     out
@@ -465,7 +532,7 @@ mod tests {
             alert: None,
             vehicle: Some(VehiclePosition {
                 trip: Some(TripDescriptor { trip_id: Some(trip.into()) }),
-                vehicle: Some(VehicleDescriptor { id: Some(vehicle_id.into()), label: label.map(Into::into) }),
+                vehicle: Some(VehicleDescriptor { id: Some(vehicle_id.into()), label: label.map(Into::into), ..Default::default() }),
                 position: None,
                 current_stop_sequence: None,
                 timestamp: None,
@@ -514,7 +581,7 @@ mod mode_tests {
                 alert: None,
                 vehicle: Some(VehiclePosition {
                     trip: Some(TripDescriptor { trip_id: Some(trip.into()) }),
-                    vehicle: Some(VehicleDescriptor { id: Some(vehicle_id.into()), label: None }),
+                    vehicle: Some(VehicleDescriptor { id: Some(vehicle_id.into()), label: None, ..Default::default() }),
                     position: None,
                     current_stop_sequence: None,
                     timestamp: None,
@@ -598,7 +665,7 @@ mod place_tests {
     const STOPS: [(f64, f64); 3] = [(50.0, 14.4), (50.0045, 14.4), (50.0090, 14.4)];
 
     fn fix(lat: f64, lon: f64, seq: Option<u32>) -> VehicleFix {
-        VehicleFix { label: None, lat, lon, stop_sequence: seq, timestamp: None }
+        VehicleFix { label: None, lat, lon, stop_sequence: seq, timestamp: None, equipment: Equipment::default(), vehicle_id: None }
     }
 
     #[test]
@@ -648,7 +715,7 @@ mod place_tests {
             alert: None,
             vehicle: Some(VehiclePosition {
                 trip: Some(TripDescriptor { trip_id: Some(trip.into()) }),
-                vehicle: Some(VehicleDescriptor { id: Some("service-0-8758".into()), label: Some("8758".into()) }),
+                vehicle: Some(VehicleDescriptor { id: Some("service-0-8758".into()), label: Some("8758".into()), ..Default::default() }),
                 position: Some(Position { latitude: 50.5, longitude: 14.25 }),
                 current_stop_sequence: Some(5),
                 timestamp: Some(1_700_000_000),
@@ -662,7 +729,9 @@ mod place_tests {
                 lat: 50.5,
                 lon: 14.25,
                 stop_sequence: Some(5),
-                timestamp: Some(1_700_000_000)
+                timestamp: Some(1_700_000_000),
+                equipment: Equipment::default(),
+                vehicle_id: Some("service-0-8758".into())
             })
         );
         assert_eq!(vehicle_fix(&bytes, "nope"), None);
@@ -681,7 +750,7 @@ mod store_tests {
             alert: None,
             vehicle: Some(VehiclePosition {
                 trip: Some(TripDescriptor { trip_id: Some(trip.into()) }),
-                vehicle: Some(VehicleDescriptor { id: Some(format!("service-0-{label}")), label: Some(label.into()) }),
+                vehicle: Some(VehicleDescriptor { id: Some(format!("service-0-{label}")), label: Some(label.into()), ..Default::default() }),
                 position: pos.map(|(latitude, longitude)| Position { latitude, longitude }),
                 current_stop_sequence: seq,
                 timestamp: Some(1_800_000_000),
@@ -779,7 +848,7 @@ mod arrival_tests {
         (0..4).map(|i| (50.0 + i as f64 * STEP, 14.4)).collect()
     }
     fn fix_at(lat: f64) -> VehicleFix {
-        VehicleFix { label: Some("1956".into()), lat, lon: 14.4, stop_sequence: None, timestamp: None }
+        VehicleFix { label: Some("1956".into()), lat, lon: 14.4, stop_sequence: None, timestamp: None, equipment: Equipment::default(), vehicle_id: None }
     }
 
     #[test]
@@ -908,5 +977,82 @@ mod estimate_tests {
         assert!(!is_estimate(Some(100), 109));
         assert!(is_estimate(Some(100), 110));
         assert!(!is_estimate(None, 500));
+    }
+}
+
+#[cfg(test)]
+mod equipment_tests {
+    use super::*;
+    use crate::ride::Equipment;
+    use prost::Message;
+
+    fn feed_with(desc: VehicleDescriptor) -> Vec<u8> {
+        let e = FeedEntity {
+            id: "x".into(),
+            trip_update: None,
+            alert: None,
+            vehicle: Some(VehiclePosition {
+                trip: Some(TripDescriptor { trip_id: Some("T".into()) }),
+                vehicle: Some(desc),
+                position: Some(Position { latitude: 50.0, longitude: 14.0 }),
+                current_stop_sequence: None,
+                timestamp: None,
+            }),
+        };
+        FeedMessage { entity: vec![e] }.encode_to_vec()
+    }
+
+    fn golemio(json: &str) -> Option<GolemioVehicle> {
+        Some(GolemioVehicle { equipment_json: Some(json.into()) })
+    }
+
+    #[test]
+    fn reads_wheelchair_and_golemio_equipment() {
+        let bytes = feed_with(VehicleDescriptor {
+            id: Some("service-3-5094".into()),
+            label: Some("5094".into()),
+            wheelchair_accessible: Some(2),
+            golemio: golemio(r#"{"airConditioned":true,"usbChargers":false}"#),
+        });
+        let f = vehicle_fix(&bytes, "T").unwrap();
+        assert_eq!(f.equipment, Equipment { wheelchair: Some(true), air_conditioned: Some(true), usb_chargers: Some(false) });
+        assert_eq!(f.vehicle_id.as_deref(), Some("service-3-5094"));
+    }
+
+    #[test]
+    fn inaccessible_and_missing_extension() {
+        let bytes = feed_with(VehicleDescriptor {
+            id: Some("train-9931".into()),
+            label: None,
+            wheelchair_accessible: Some(3),
+            golemio: None,
+        });
+        let f = vehicle_fix(&bytes, "T").unwrap();
+        assert_eq!(f.equipment, Equipment { wheelchair: Some(false), ..Equipment::default() });
+        // 0 = NO_VALUE, 1 = UNKNOWN → neznámé; poškozený JSON → neznámé.
+        let bytes = feed_with(VehicleDescriptor {
+            id: None,
+            label: None,
+            wheelchair_accessible: Some(1),
+            golemio: golemio("{nesmysl"),
+        });
+        assert!(vehicle_fix(&bytes, "T").unwrap().equipment.is_empty());
+    }
+
+    #[test]
+    fn json_with_spaces() {
+        assert_eq!(
+            equipment_from_json(r#"{ "airConditioned" : false, "usbChargers": true }"#),
+            (Some(false), Some(true))
+        );
+    }
+
+    #[test]
+    fn metro_and_train_reference() {
+        assert_eq!(vehicle_ref_cs("metro-A-1-1").as_deref(), Some("metro A, pořadí soupravy 1"));
+        assert_eq!(vehicle_ref_cs("metro-C-20-20").as_deref(), Some("metro C, pořadí soupravy 20"));
+        assert_eq!(vehicle_ref_cs("train-9931").as_deref(), Some("vlak č. 9931"));
+        assert_eq!(vehicle_ref_cs("service-3-5094"), None);
+        assert_eq!(vehicle_ref_cs("metro-"), None);
     }
 }

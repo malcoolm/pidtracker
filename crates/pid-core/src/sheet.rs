@@ -11,7 +11,7 @@ pub const PEOPLE_SHEET: &str = "people";
 pub const PEOPLE_HEADERS: [&str; 2] = ["email", "nickname"];
 
 /// Sloupce listu `rides`. Nové sloupce se smí přidávat jen na konec.
-pub const HEADERS: [&str; 28] = [
+pub const HEADERS: [&str; 29] = [
     "id",
     "person",
     "board_stop_id",
@@ -40,8 +40,9 @@ pub const HEADERS: [&str; 28] = [
     "operator",
     "license_plate",
     "note",
+    "equipment",
 ];
-pub const LAST_COL: &str = "AB";
+pub const LAST_COL: &str = "AC";
 
 /// Kolik sloupců přidat do mřížky listu, aby se vešlo `needed` sloupců
 /// (nový list Google má jen 26, zápis za mřížku API odmítne).
@@ -127,6 +128,7 @@ pub fn to_row(r: &Ride) -> Vec<String> {
         r.operator.clone(),
         r.license_plate.clone(),
         r.note.clone(),
+        r.equipment.clone(),
     ]
 }
 
@@ -208,6 +210,7 @@ pub fn from_row(headers: &[String], row: &[String]) -> Result<Ride, RowError> {
         operator: c.get("operator").to_string(),
         license_plate: c.get("license_plate").to_string(),
         note: c.get("note").to_string(),
+        equipment: c.get("equipment").to_string(),
     })
 }
 
@@ -298,8 +301,8 @@ mod row_tests {
 
     #[test]
     fn headers_len_matches_last_col() {
-        assert_eq!(HEADERS.len(), 28);
-        assert_eq!(LAST_COL, "AB");
+        assert_eq!(HEADERS.len(), 29);
+        assert_eq!(column_letter(HEADERS.len()), LAST_COL);
         assert_eq!(HEADERS[25], "operator");
         assert_eq!(HEADERS[24], "vehicle");
     }
@@ -472,7 +475,7 @@ mod plate_tests {
     #[test]
     fn note_is_column_ab() {
         assert_eq!(HEADERS[27], "note");
-        assert_eq!(LAST_COL, "AB");
+        assert_eq!(column_letter(28), "AB");
         assert_eq!(column_letter(HEADERS.len()), LAST_COL);
     }
 
@@ -501,10 +504,44 @@ mod grid_tests {
 
     #[test]
     fn grid_needs_extra_column_for_plate() {
-        // Nový list Google má 26 sloupců (A–Z); license_plate je 27, note 28.
-        assert_eq!(columns_to_append(26, HEADERS.len()), 2);
-        assert_eq!(columns_to_append(27, HEADERS.len()), 1);
-        assert_eq!(columns_to_append(28, HEADERS.len()), 0);
+        // Nový list Google má 26 sloupců (A–Z); license_plate je 27, note 28, equipment 29.
+        assert_eq!(columns_to_append(26, HEADERS.len()), 3);
+        assert_eq!(columns_to_append(27, HEADERS.len()), 2);
+        assert_eq!(columns_to_append(28, HEADERS.len()), 1);
+        assert_eq!(columns_to_append(29, HEADERS.len()), 0);
         assert_eq!(columns_to_append(40, HEADERS.len()), 0);
+    }
+}
+
+#[cfg(test)]
+mod equipment_tests {
+    use super::*;
+    use crate::ride::tests::sample_ride;
+
+    #[test]
+    fn equipment_is_column_ac() {
+        assert_eq!(HEADERS[28], "equipment");
+        assert_eq!(LAST_COL, "AC");
+        assert_eq!(column_letter(HEADERS.len()), LAST_COL);
+    }
+
+    #[test]
+    fn equipment_round_trips() {
+        let mut r = sample_ride();
+        r.equipment = "wheelchair,ac,no-usb".into();
+        let headers: Vec<String> = HEADERS.iter().map(|s| s.to_string()).collect();
+        assert_eq!(parse_rows(&[headers, to_row(&r)]).rides[0].1.equipment, "wheelchair,ac,no-usb");
+    }
+
+    #[test]
+    fn old_row_without_equipment() {
+        let headers: Vec<String> = HEADERS[..28].iter().map(|s| s.to_string()).collect();
+        let mut r = sample_ride();
+        r.note = "pozn".into();
+        let mut row = to_row(&r);
+        row.truncate(28);
+        let p = parse_rows(&[headers, row]);
+        assert_eq!(p.rides[0].1.equipment, "");
+        assert_eq!(p.rides[0].1.note, "pozn");
     }
 }

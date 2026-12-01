@@ -9,8 +9,10 @@ use leptos::task::spawn_local;
 use pid_core::alerts::ServiceAlert;
 use pid_core::realtime::{
     ArrivalState, Delays, FixFreshness, VehicleFix, VehiclePlace, arrival_state, estimate_place, fix_freshness,
-    is_estimate, place_vehicle, segment_progress,
+    is_estimate, place_vehicle, segment_progress, vehicle_ref_cs,
 };
+#[cfg(test)]
+use pid_core::ride::Equipment;
 use pid_core::ride::RouteKind;
 use pid_core::timetable::query::{BoardRow, TripRoute, stops_text};
 
@@ -67,6 +69,21 @@ fn vehicle_text(kind: RouteKind, fix: &VehicleFix, place: Option<&str>, now_ts: 
     s
 }
 
+/// Panel detailu vozu (#17): nadpis („autobus 8758“, „metro A, pořadí soupravy 1“, „vlak č. 9931“)
+/// a řádky výbavy; jen to, co feed uvádí.
+fn vehicle_detail(kind: RouteKind, fix: &VehicleFix) -> (String, Vec<String>) {
+    let title = match (&fix.label, fix.vehicle_id.as_deref().and_then(vehicle_ref_cs)) {
+        (Some(l), _) => format!("{} {l}", kind_word(kind)),
+        (None, Some(r)) => r,
+        (None, None) => kind_word(kind).to_string(),
+    };
+    let mut lines = fix.equipment.lines_cs();
+    if lines.is_empty() {
+        lines.push("Výbavu vozu feed neuvádí.".to_string());
+    }
+    (title, lines)
+}
+
 /// Velký řádek souhrnu (#13): „za 3 min · 2 zastávky“, „přijíždí“, „ve stanici“, „vůz už odjel“.
 /// `minutes` = za kolik minut je vůz na mé zastávce podle jízdního řádu a zpoždění.
 fn summary_text(state: Option<ArrivalState>, minutes: Option<i64>) -> String {
@@ -118,6 +135,9 @@ pub fn TripDetail(
     let now_s = RwSignal::new(now().timestamp());
     let head_open = RwSignal::new(false);
     let tail_open = RwSignal::new(false);
+    // Panel detailu vozu (#17): otevře se klepnutím na řádek vozu nebo na značku.
+    let veh_open = RwSignal::new(false);
+    let toggle_veh = move |_| veh_open.update(|o| *o = !*o);
 
     // Poloha vozu ze sdíleného úložiště (#14): obnova po 20 s, dokud je detail otevřený.
     crate::positions::subscribe(state);
@@ -243,7 +263,11 @@ pub fn TripDetail(
             Some(view! {
                 <div class="trip-sum" class:stale=move || stale.get()>
                     <div class="trip-sum-big">{summary_text(arrival, Some(minutes))}</div>
-                    {small.map(|s| view! { <div class="trip-sum-small">{s}</div> })}
+                    {small.map(|s| view! {
+                        <button class="trip-sum-small veh-toggle" aria-expanded=move || veh_open.get().to_string() on:click=toggle_veh>
+                            {s} <span class="chev">{move || if veh_open.get() { "▾" } else { "▸" }}</span>
+                        </button>
+                    })}
                 </div>
             })
         }
@@ -253,7 +277,8 @@ pub fn TripDetail(
     let marker = move |top: Box<dyn Fn() -> String + Send + Sync>| {
         let label = vehicle.with_untracked(|v| v.as_ref().and_then(|f| f.label.clone()));
         view! {
-            <span class="veh-mark" class:stale=move || stale.get() class:est=move || est_flag.get() style=move || format!("top:{}", top())>
+            <span class="veh-mark" class:stale=move || stale.get() class:est=move || est_flag.get() style=move || format!("top:{}", top())
+                role="button" aria-label="Detail vozu" on:click=toggle_veh>
                 <VehicleIcon kind=kind color=color />
                 {label.map(|l| view! { <span class="veh-num">{l}</span> })}
             </span>
@@ -353,6 +378,18 @@ pub fn TripDetail(
                 <button class="link" on:click=move |_| on_close.run(())>"Zpět"</button>
             </div>
             {summary}
+            {move || {
+                if !veh_open.get() {
+                    return None;
+                }
+                let (title, lines) = vehicle.with(|v| v.as_ref().map(|f| vehicle_detail(kind, f)))?;
+                Some(view! {
+                    <div class="veh-detail" on:click=toggle_veh>
+                        <div class="veh-detail-title">{title}</div>
+                        {lines.into_iter().map(|l| view! { <div>{l}</div> }).collect_view()}
+                    </div>
+                })
+            }}
             <Show when=move || loaded.get() && place.get().is_none()>
                 <p class="muted small">"Poloha vozu není k dispozici."</p>
             </Show>
@@ -374,7 +411,39 @@ mod tests {
     }
 
     fn fix(timestamp: i64) -> VehicleFix {
-        VehicleFix { label: Some("8758".into()), lat: 50.0, lon: 14.0, stop_sequence: None, timestamp: Some(timestamp) }
+        VehicleFix {
+            label: Some("8758".into()),
+            lat: 50.0,
+            lon: 14.0,
+            stop_sequence: None,
+            timestamp: Some(timestamp),
+            equipment: Equipment::default(),
+            vehicle_id: Some("service-0-8758".into()),
+        }
+    }
+
+    #[test]
+    fn detail_bus_with_equipment() {
+        let mut f = fix(0);
+        f.equipment = Equipment { wheelchair: Some(true), air_conditioned: Some(false), usb_chargers: Some(true) };
+        assert_eq!(
+            vehicle_detail(RouteKind::Bus, &f),
+            ("autobus 8758".to_string(), vec!["♿ bezbariérový".to_string(), "❄ bez klimatizace".into(), "🔌 USB nabíječky".into()])
+        );
+    }
+
+    #[test]
+    fn detail_metro_and_train_without_number() {
+        let mut f = fix(0);
+        f.label = None;
+        f.vehicle_id = Some("metro-A-1-1".into());
+        f.equipment = Equipment { wheelchair: Some(true), ..Equipment::default() };
+        assert_eq!(vehicle_detail(RouteKind::Metro, &f), ("metro A, pořadí soupravy 1".to_string(), vec!["♿ bezbariérový".to_string()]));
+        f.vehicle_id = Some("train-9931".into());
+        f.equipment = Equipment::default();
+        assert_eq!(vehicle_detail(RouteKind::Train, &f), ("vlak č. 9931".to_string(), vec!["Výbavu vozu feed neuvádí.".to_string()]));
+        f.vehicle_id = None;
+        assert_eq!(vehicle_detail(RouteKind::Train, &f).0, "vlak");
     }
 
     #[test]

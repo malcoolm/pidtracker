@@ -372,3 +372,17 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 - [ ] Spoj, který ještě neodjel → Start: čas nástupu je čas klepnutí jako dřív.
 - [ ] Ruční zadání linky (bez spoje) → čas klepnutí.
 - [ ] Čas nástupu jde upravit v editaci jízdy.
+
+## Kontrolní bod W – výbava a bezbariérovost vozu (#17)
+
+- [ ] Detail spoje autobusu nebo tramvaje s polohou vozu → klepnout na řádek „autobus 8758 · … ▸“:
+      rozbalí se panel s nadpisem „autobus 8758“ a řádky ♿ / ❄ / 🔌 (např. „❄ bez klimatizace“).
+      Další klepnutí na řádek nebo na panel ho zavře.
+- [ ] Klepnutí na značku vozu na trase panel také otevře a zavře.
+- [ ] Metro: nadpis „metro A, pořadí soupravy N“ a jen bezbariérovost. Vlak: „vlak č. NNNN“.
+      Žádné prázdné údaje.
+- [ ] Nová jízda se spojem (autobus/tramvaj) → po chvíli má v historii u čísla vozu ikony
+      výbavy („vůz 8758 ♿❄“) a v detailu jízdy řádek „Výbava: ♿ bezbariérový · …“.
+- [ ] Úprava jízdy: změna čísla vozu na jiné → výbava zmizí, nebo se převezme z dřívější jízdy
+      se stejným vozem.
+- [ ] Po synchronizaci má tabulka Google sloupec AC `equipment` (např. `wheelchair,ac,no-usb`).
