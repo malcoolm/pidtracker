@@ -20,6 +20,8 @@ const FALLBACK_RADIUS_M: f64 = 2000.0;
 const EXPIRING_DAYS: i64 = 2;
 /// Spoj se považuje za odjetý až tolik sekund po očekávaném odjezdu.
 pub const DEPARTED_GRACE_S: i64 = 30;
+/// O kolik hodin se smí nástup jízdy lišit od jízdního řádu, aby se k ní trasa našla (#26).
+pub const RIDE_ROUTE_MAX_SHIFT_H: i64 = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NearbyGroup {
@@ -262,7 +264,42 @@ impl TimetableIndex {
             Some((d, pos)) => (d, Some(pos)),
             None => (day, None),
         };
-        let stops = pattern
+        TripRoute { stops: self.route_stops(dep.trip, service_date), board }
+    }
+
+    /// Trasa spoje probíhající jízdy (#26): spoj a stanoviště podle GTFS id, nástup podle
+    /// `board_time`. To je očekávaný čas nástupu (jízdní řád + zpoždění, nebo okamžik startu
+    /// jízdy), proto se den služby a pozice nástupu hledají jako nejbližší čas, ne přesná shoda.
+    /// Neznámý spoj nebo stanoviště, nebo nástup víc než [`RIDE_ROUTE_MAX_SHIFT_H`] od jízdního
+    /// řádu → `None`.
+    pub fn ride_route(&self, trip_gtfs_id: &str, board_stop_gtfs_id: &str, board_time: DateTime<Tz>) -> Option<TripRoute> {
+        let trip_ix = self.trip_by_gtfs_id(trip_gtfs_id)?;
+        let stop = self.stop_by_gtfs_id(board_stop_gtfs_id)?;
+        let trip = &self.tt.trips[trip_ix as usize];
+        let profile = &self.tt.profiles[trip.profile as usize];
+        let pattern = &self.tt.patterns[profile.pattern as usize];
+        let day = board_time.date_naive();
+        let (shift, service_date, pos) = [day - Duration::days(1), day, day + Duration::days(1)]
+            .into_iter()
+            .flat_map(|d| {
+                (0..pattern.stops.len()).filter(|&pos| pattern.stops[pos] == stop).map(move |pos| {
+                    let t = gtfs_instant(d, trip.start + profile.offsets[pos]);
+                    ((t - board_time).num_seconds().abs(), d, pos)
+                })
+            })
+            .min_by_key(|&(shift, _, _)| shift)?;
+        if shift > RIDE_ROUTE_MAX_SHIFT_H * 3600 {
+            return None;
+        }
+        Some(TripRoute { stops: self.route_stops(trip_ix, service_date), board: Some(pos) })
+    }
+
+    /// Zastávky spoje `trip` v den služby `service_date` s časy z jízdního řádu.
+    fn route_stops(&self, trip: u32, service_date: NaiveDate) -> Vec<TripStop> {
+        let trip = &self.tt.trips[trip as usize];
+        let profile = &self.tt.profiles[trip.profile as usize];
+        let pattern = &self.tt.patterns[profile.pattern as usize];
+        pattern
             .stops
             .iter()
             .zip(&profile.offsets)
@@ -277,8 +314,7 @@ impl TimetableIndex {
                     time: gtfs_instant(service_date, trip.start + offset),
                 }
             })
-            .collect();
-        TripRoute { stops, board }
+            .collect()
     }
 }
 

@@ -443,6 +443,61 @@ pub fn is_estimate(fix_ts: Option<i64>, now_ts: i64) -> bool {
     fix_ts.is_some_and(|f| now_ts - f >= ESTIMATE_AFTER_S)
 }
 
+/// Kolik příštích zastávek ukazuje probíhající jízda (#26).
+pub const NEXT_STOPS: usize = 3;
+
+/// Místo vozu „teď“ pro probíhající jízdu (#26), stejně jako značka v detailu spoje: čerstvá
+/// poloha s odhadem posunu ([`estimate_place`]), zastaralá tam, kde ji GPS viděla, prošlá
+/// (nad 10 min) nebo mimo trasu → `None`. `stop_times` = unixové časy zastávek (jízdní řád + zpoždění).
+pub fn place_now(coords: &[(f64, f64)], stop_times: &[i64], fix: Option<&VehicleFix>, now_ts: i64) -> Option<VehiclePlace> {
+    let fix = fix?;
+    let freshness = fix_freshness(fix.timestamp, now_ts);
+    if freshness == FixFreshness::Expired {
+        return None;
+    }
+    let place = place_vehicle(coords, fix)?;
+    if freshness != FixFreshness::Fresh {
+        return Some(place);
+    }
+    let progress = match place {
+        VehiclePlace::Between(i) => segment_progress(coords, fix, i),
+        VehiclePlace::AtStop(_) => 0.0,
+    };
+    Some(estimate_place(place, progress, stop_times, fix.timestamp, now_ts).0)
+}
+
+/// Příští zastávka probíhající jízdy (#26).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NextStop {
+    /// Index zastávky na trase.
+    pub index: usize,
+    /// Vůz na zastávce právě stojí (podle polohy).
+    pub here: bool,
+}
+
+/// Až `count` příštích zastávek za nástupem `board` (#26). S polohou vozu zastávky před vozem
+/// (stojí-li vůz na zastávce za nástupem, je první ona). Bez polohy zastávky, jejichž očekávaný
+/// čas (`stop_times`, jízdní řád + zpoždění) ještě nenastal, s tolerancí jako u odjezdů.
+pub fn next_stops(place: Option<VehiclePlace>, stop_times: &[i64], board: usize, now_ts: i64, count: usize) -> Vec<NextStop> {
+    let first = match place {
+        Some(VehiclePlace::AtStop(i)) if i > board => i,
+        Some(VehiclePlace::AtStop(i) | VehiclePlace::Between(i)) => (i + 1).max(board + 1),
+        None => (board + 1..stop_times.len())
+            .find(|&j| stop_times[j] + crate::timetable::query::DEPARTED_GRACE_S >= now_ts)
+            .unwrap_or(stop_times.len()),
+    };
+    (first..stop_times.len())
+        .take(count)
+        .map(|index| NextStop { index, here: place == Some(VehiclePlace::AtStop(index)) })
+        .collect()
+}
+
+/// „teď“ / „za 3 min“: za jak dlouho je vůz na zastávce s očekávaným časem `expected_ts` (#26).
+pub fn eta_text(expected_ts: i64, now_ts: i64) -> String {
+    let minutes = (expected_ts - now_ts) / 60;
+    if minutes <= 0 { "teď".to_string() } else { format!("za {minutes} min") }
+}
+
 /// Do této vzdálenosti před mou zastávkou vůz „přijíždí“ (#13; do 50 m už je na zastávce).
 pub const ARRIVING_M: f64 = 200.0;
 
@@ -1054,5 +1109,78 @@ mod equipment_tests {
         assert_eq!(vehicle_ref_cs("train-9931").as_deref(), Some("vlak č. 9931"));
         assert_eq!(vehicle_ref_cs("service-3-5094"), None);
         assert_eq!(vehicle_ref_cs("metro-"), None);
+    }
+}
+
+#[cfg(test)]
+mod next_stop_tests {
+    use super::*;
+
+    /// Pět zastávek po 2 min od času 1000.
+    const TIMES: [i64; 5] = [1000, 1120, 1240, 1360, 1480];
+
+    fn idx(v: Vec<NextStop>) -> Vec<usize> {
+        v.into_iter().map(|s| s.index).collect()
+    }
+
+    #[test]
+    fn between_stops_lists_stops_ahead() {
+        let v = next_stops(Some(VehiclePlace::Between(1)), &TIMES, 0, 1150, 3);
+        assert_eq!(idx(v), vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn at_stop_after_boarding_is_first_and_here() {
+        let v = next_stops(Some(VehiclePlace::AtStop(2)), &TIMES, 0, 1240, 3);
+        assert_eq!(v[0], NextStop { index: 2, here: true });
+        assert_eq!(idx(v), vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn at_boarding_stop_or_before_starts_after_it() {
+        assert_eq!(idx(next_stops(Some(VehiclePlace::AtStop(1)), &TIMES, 1, 1120, 3)), vec![2, 3, 4]);
+        assert_eq!(idx(next_stops(Some(VehiclePlace::Between(0)), &TIMES, 1, 1100, 3)), vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn near_terminal_lists_only_remaining() {
+        assert_eq!(idx(next_stops(Some(VehiclePlace::Between(2)), &TIMES, 0, 1300, 3)), vec![3, 4]);
+        assert_eq!(idx(next_stops(Some(VehiclePlace::AtStop(4)), &TIMES, 0, 1480, 3)), vec![4]);
+    }
+
+    #[test]
+    fn without_position_uses_expected_times() {
+        // 1250: zastávka 2 (1240) je v toleranci odjezdu, 3 a 4 přijdou.
+        assert_eq!(idx(next_stops(None, &TIMES, 0, 1250, 3)), vec![2, 3, 4]);
+        assert_eq!(idx(next_stops(None, &TIMES, 0, 1300, 3)), vec![3, 4]);
+        // Po konečné nic.
+        assert!(next_stops(None, &TIMES, 0, 2000, 3).is_empty());
+        // Před odjezdem z nástupu: zastávky za nástupem.
+        assert_eq!(idx(next_stops(None, &TIMES, 0, 900, 3)), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn eta() {
+        assert_eq!(eta_text(1000, 1000), "teď");
+        assert_eq!(eta_text(1059, 1000), "teď");
+        assert_eq!(eta_text(1000, 1100), "teď");
+        assert_eq!(eta_text(1180, 1000), "za 3 min");
+    }
+
+    #[test]
+    fn place_now_ignores_expired_fix() {
+        let coords = [(50.0, 14.4), (50.01, 14.4)];
+        let fix = VehicleFix {
+            label: None,
+            lat: 50.0,
+            lon: 14.4,
+            stop_sequence: None,
+            timestamp: Some(0),
+            equipment: Equipment::default(),
+            vehicle_id: None,
+        };
+        assert_eq!(place_now(&coords, &[0, 120], Some(&fix), 5), Some(VehiclePlace::AtStop(0)));
+        assert_eq!(place_now(&coords, &[0, 120], Some(&fix), 3600), None);
+        assert_eq!(place_now(&coords, &[0, 120], None, 5), None);
     }
 }

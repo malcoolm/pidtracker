@@ -273,6 +273,33 @@ fn night_trip_stops_after_midnight() {
     assert!(r.stops.iter().all(|s| s.time.format("%Y-%m-%d").to_string() == "2026-11-01"));
 }
 
+#[test]
+fn ride_route_from_delayed_boarding() {
+    let ix = index();
+    let dep = &ix.departures(group(&ix, "Náměstí Míru"), prague(2026, 10, 26, 7, 58), 5, 30)[0];
+    // Nástup se zpožděním 3 min: čas jízdy neodpovídá přesně jízdnímu řádu.
+    let r = ix.ride_route(&dep.trip_gtfs_id, &dep.stop_gtfs_id, prague(2026, 10, 26, 8, 3)).unwrap();
+    assert_eq!(r, ix.trip_route(dep));
+    assert_eq!(r.board, Some(0));
+}
+
+#[test]
+fn ride_route_night_trip_after_midnight() {
+    let ix = index();
+    let dep = &ix.departures(group(&ix, "Náměstí Míru"), prague(2026, 11, 1, 0, 5), 5, 30)[0];
+    let r = ix.ride_route(&dep.trip_gtfs_id, &dep.stop_gtfs_id, prague(2026, 11, 1, 0, 12)).unwrap();
+    assert_eq!(r, ix.trip_route(dep));
+}
+
+#[test]
+fn ride_route_unknown_or_far_off() {
+    let ix = index();
+    let dep = &ix.departures(group(&ix, "Náměstí Míru"), prague(2026, 10, 26, 7, 58), 5, 30)[0];
+    assert!(ix.ride_route("nope", &dep.stop_gtfs_id, prague(2026, 10, 26, 8, 0)).is_none());
+    assert!(ix.ride_route(&dep.trip_gtfs_id, "nope", prague(2026, 10, 26, 8, 0)).is_none());
+    assert!(ix.ride_route(&dep.trip_gtfs_id, &dep.stop_gtfs_id, prague(2026, 10, 26, 13, 0)).is_none());
+}
+
 fn mini_plan(ix: &TimetableIndex) -> Vec<pid_core::timetable::router::Journey> {
     use pid_core::timetable::router::{JourneyQuery, TimeMode};
     let q = JourneyQuery {
