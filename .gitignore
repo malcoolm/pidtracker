@@ -3,3 +3,4 @@
 /.gtfs
 /.superpowers
 /crates/app/public/data
+.DS_Store
