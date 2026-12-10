@@ -1,0 +1,38 @@
+name: Kontroly
+
+# Brána (#32): clippy (workspace i wasm32 app), cargo deny, testy – totéž co `cargo xtask check`.
+# Volá ji Build & deploy a Release; sama běží u pull requestů (např. Dependabot).
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Co kontrolovat (např. refs/tags/v0.13.0); prázdné = commit, který workflow spustil"
+        type: string
+        default: ""
+  pull_request:
+
+permissions: {}
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Rust (verze z rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Clippy (workspace)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy (app, wasm32)
+        run: cargo clippy -p app --target wasm32-unknown-unknown --locked -- -D warnings
+      - name: cargo deny
+        run: cargo deny check
+      - name: Tests
+        run: cargo test --workspace --exclude app --locked

@@ -17,4 +17,7 @@ grep -q "yanked serde 1.0.229" <<<"$out" || { echo "FAIL: chybí yanked serde"; 
 if out=$(DRY_RUN=1 ./audit-issue.sh fixtures/deny-error.json 2>&1); then echo "FAIL: chyba cargo-deny prošla"; echo "$out"; exit 1; fi
 grep -q "cargo deny selhal" <<<"$out" || { echo "FAIL: chybí hláška o selhání"; echo "$out"; exit 1; }
 if DRY_RUN=1 ./audit-issue.sh /dev/null >/dev/null 2>&1; then echo "FAIL: prázdný výstup bez souhrnu prošel"; exit 1; fi
+# Zavřené issue (např. „přijato“ bez výjimky v deny.toml) se znovu otevře, nové se nezakládá.
+out=$(DRY_RUN=1 CLOSED_NUMBER=7 ./audit-issue.sh fixtures/deny-advisory.json)
+grep -q "znovu otevřít issue #7" <<<"$out" && grep -q "RUSTSEC-2026-0650" <<<"$out" || { echo "FAIL: zavřené issue se má znovu otevřít se všemi hlášeními"; echo "$out"; exit 1; }
 echo "audit-issue: ok"

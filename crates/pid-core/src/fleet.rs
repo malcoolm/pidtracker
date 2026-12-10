@@ -166,10 +166,12 @@ pub fn with_fleet_types(rides: &[Ride], fleet: Option<&Fleet>) -> Vec<Ride> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::ride::tests::sample_ride;
 
     #[test]
     fn vehicle_info_shows_stored_type_without_number() {
-        let mut r = crate::ride::tests::sample_ride();
+        let mut r = sample_ride();
         r.vehicle = String::new();
         r.vehicle_type = "Tatra T3".into();
         let info = vehicle_info(&r, None).expect("typ bez čísla");
@@ -186,8 +188,6 @@ mod tests {
         assert_eq!(running_label(Some(&info), "").as_deref(), Some("Škoda 15T3 (2014)"));
         assert_eq!(running_label(None, "no-ac"), None);
     }
-    use super::*;
-    use crate::ride::tests::sample_ride;
 
     const DPP: &str = "Dopravní podnik hl. m. Prahy, akciová společnost";
     const ARRIVA: &str = "ARRIVA CITY a.s.";

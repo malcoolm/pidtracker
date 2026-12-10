@@ -20,47 +20,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Brána (#32): release jen po čistých kontrolách nad kódem tagu. Tagy starší než brána
-  # (bez deny.toml) kontroly přeskočí – jejich kód už byl vydaný.
-  checks:
+  # Brána (#32): release jen po čistých kontrolách nad kódem tagu. Tagy, jejichž commit je
+  # starší než brána (nemá ve své historii commit 4c83f3b), kontroly přeskočí – jejich kód už
+  # byl vydaný. Rozhoduje historie, ne existence souboru, takže bránu nejde obejít smazáním deny.toml.
+  gate:
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.TAG }}
-      - name: Starší tag bez brány?
+          fetch-depth: 0
+      - name: Tag starší než brána?
         id: gate
         run: |
-          if [ -f deny.toml ]; then echo "run=true" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor 4c83f3bb8fee9bb851ff6e714b1f8438f6f63df3 HEAD; then echo "run=true" >> "$GITHUB_OUTPUT"
           else echo "::warning::$TAG je starší než brána (#32), kontroly přeskočeny"; echo "run=false" >> "$GITHUB_OUTPUT"; fi
-      - name: Rust (verze z rust-toolchain.toml)
-        if: steps.gate.outputs.run == 'true'
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.gate.outputs.run == 'true'
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        if: steps.gate.outputs.run == 'true'
-        with:
-          tool: cargo-deny@0.22.3
-      - name: Clippy (workspace)
-        if: steps.gate.outputs.run == 'true'
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Clippy (app, wasm32)
-        if: steps.gate.outputs.run == 'true'
-        run: cargo clippy -p app --target wasm32-unknown-unknown --locked -- -D warnings
-      - name: cargo deny
-        if: steps.gate.outputs.run == 'true'
-        run: cargo deny check
-      - name: Tests
-        if: steps.gate.outputs.run == 'true'
-        run: cargo test --workspace --exclude app --locked
+
+  checks:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    uses: ./.github/workflows/checks.yml
+    permissions:
+      contents: read
+    with:
+      ref: refs/tags/${{ inputs.tag || github.ref_name }}
 
   release:
-    needs: checks
+    needs: [gate, checks]
+    # Kontroly prošly, nebo byly u starého tagu vědomě přeskočeny.
+    if: ${{ !cancelled() && (needs.checks.result == 'success' || (needs.checks.result == 'skipped' && needs.gate.outputs.run == 'false')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

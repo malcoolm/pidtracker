@@ -60,13 +60,14 @@ fn main() -> Result<()> {
     }
 }
 
-/// Argumenty `cargo` pro kontroly v pořadí, v jakém běží (lokálně i v CI).
+/// Argumenty `cargo` pro kontroly v pořadí, v jakém běží; stejné jako job `checks` v CI
+/// (včetně `--locked`: neaktuální Cargo.lock je chyba, ne tichá změna).
 fn check_steps() -> Vec<Vec<&'static str>> {
     vec![
-        vec!["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
-        vec!["clippy", "-p", "app", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings"],
+        vec!["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"],
+        vec!["clippy", "-p", "app", "--target", "wasm32-unknown-unknown", "--locked", "--", "-D", "warnings"],
         vec!["deny", "check"],
-        vec!["test", "--workspace", "--exclude", "app"],
+        vec!["test", "--workspace", "--exclude", "app", "--locked"],
     ]
 }
 
@@ -220,17 +221,17 @@ fn dist(public_url: &str, data: DataSource) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn check_runs_clippy_both_targets_deny_and_tests() {
         let steps: Vec<String> = check_steps().iter().map(|s| s.join(" ")).collect();
-        assert!(steps[0].starts_with("clippy --workspace --all-targets") && steps[0].ends_with("-D warnings"));
-        assert!(steps[1].contains("-p app --target wasm32-unknown-unknown") && steps[1].ends_with("-D warnings"));
+        assert!(steps[0].starts_with("clippy --workspace --all-targets --locked") && steps[0].ends_with("-D warnings"));
+        assert!(steps[1].contains("-p app --target wasm32-unknown-unknown --locked") && steps[1].ends_with("-D warnings"));
         assert_eq!(steps[2], "deny check");
-        assert!(steps[3].starts_with("test --workspace --exclude app"));
+        assert!(steps[3].starts_with("test --workspace --exclude app --locked"));
         assert_eq!(steps.len(), 4);
     }
-    use super::*;
     use chrono::TimeZone;
 
     #[test]

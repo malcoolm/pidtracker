@@ -26,25 +26,9 @@ concurrency:
 jobs:
   # Brána (#32): bez čistých kontrol se nenasadí nic, ani plánované pondělní sestavení dat.
   checks:
-    runs-on: ubuntu-latest
+    uses: ./.github/workflows/checks.yml
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@v7
-      - name: Rust (verze z rust-toolchain.toml)
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-deny@0.22.3
-      - name: Clippy (workspace)
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Clippy (app, wasm32)
-        run: cargo clippy -p app --target wasm32-unknown-unknown --locked -- -D warnings
-      - name: cargo deny
-        run: cargo deny check
-      - name: Tests
-        run: cargo test --workspace --exclude app --locked
 
   build:
     needs: checks
