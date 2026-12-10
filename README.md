@@ -35,18 +35,22 @@ Dokumentace:
 | `crates/pid-core` | Čistá logika s testy: formát a dotazy jízdního řádu, vyhledávání spojení (RAPTOR), GTFS-Realtime (zpoždění, poloha vozů, mimořádnosti), model jízdy, řádky tabulky, slučování synchronizace, statistiky |
 | `crates/gtfs-prep` | CLI/knihovna: PID GTFS → kompaktní `timetable-<verze>.pidt` (~1,3 MB, formát PIDT3 s pěšími přestupy) + `manifest.json` |
 | `crates/app` | Leptos (CSR) PWA kompilovaná do WebAssembly; service worker `public/sw.js` |
-| `xtask` | `cargo xtask dist` – sestaví složku `dist/` pro GitHub Pages; `cargo xtask vozovy-park` – stáhne vozový park (viz Data) |
+| `xtask` | `cargo xtask check` – všechny kontroly před commitem; `cargo xtask dist` – sestaví složku `dist/` pro GitHub Pages; `cargo xtask vozovy-park` – stáhne vozový park (viz Data) |
 
 ## Prerekvizity
 
 ```powershell
 rustup target add wasm32-unknown-unknown
 cargo install trunk --locked
+cargo install cargo-deny --locked
 ```
 
 ## Vývoj
 
 ```powershell
+# všechny kontroly před commitem: clippy (i wasm32), cargo deny (zranitelnosti, licence, původ), testy
+cargo xtask check
+
 # testy (vše kromě UI)
 cargo test --workspace --exclude app
 

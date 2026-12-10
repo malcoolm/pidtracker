@@ -81,7 +81,7 @@ Pak se na nástěnce přesune do **Připraveno**.
 ### Story je hotová (Definition of Done), když
 
 - jsou splněná kritéria přijetí,
-- prošly testy a clippy, změna je na `main` a nasazená,
+- prošel `cargo xtask check` (clippy, cargo deny, testy), změna je na `main` a nasazená,
 - je ověřená na iPhonu (kontrolní bod v `docs/testing-iphone.md`, pokud se týká UI),
 - issue je zavřená commitem a na nástěnce je **Hotovo**.
 

@@ -39,6 +39,9 @@ enum Cmd {
         #[arg(long)]
         fresh: bool,
     },
+    /// Všechny kontroly před commitem (#31): clippy (workspace i wasm32 `app`),
+    /// `cargo deny check` a testy. Stejné kontroly běží v CI.
+    Check,
 }
 
 fn main() -> Result<()> {
@@ -53,7 +56,31 @@ fn main() -> Result<()> {
             dist(&public_url, data)
         }
         Cmd::VozovyPark { fresh } => fleet::run(&root(), fresh),
+        Cmd::Check => check(),
     }
+}
+
+/// Argumenty `cargo` pro kontroly v pořadí, v jakém běží (lokálně i v CI).
+fn check_steps() -> Vec<Vec<&'static str>> {
+    vec![
+        vec!["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+        vec!["clippy", "-p", "app", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings"],
+        vec!["deny", "check"],
+        vec!["test", "--workspace", "--exclude", "app"],
+    ]
+}
+
+fn check() -> Result<()> {
+    for args in check_steps() {
+        let cmd = format!("cargo {}", args.join(" "));
+        println!("▶ {cmd}");
+        let status = Command::new("cargo").args(&args).current_dir(root()).status().with_context(|| format!("spuštění {cmd}"))?;
+        if !status.success() {
+            bail!("kontrola selhala: {cmd}");
+        }
+    }
+    println!("všechny kontroly prošly");
+    Ok(())
 }
 
 enum DataSource {
@@ -193,6 +220,16 @@ fn dist(public_url: &str, data: DataSource) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn check_runs_clippy_both_targets_deny_and_tests() {
+        let steps: Vec<String> = check_steps().iter().map(|s| s.join(" ")).collect();
+        assert!(steps[0].starts_with("clippy --workspace --all-targets") && steps[0].ends_with("-D warnings"));
+        assert!(steps[1].contains("-p app --target wasm32-unknown-unknown") && steps[1].ends_with("-D warnings"));
+        assert_eq!(steps[2], "deny check");
+        assert!(steps[3].starts_with("test --workspace --exclude app"));
+        assert_eq!(steps.len(), 4);
+    }
     use super::*;
     use chrono::TimeZone;
 
