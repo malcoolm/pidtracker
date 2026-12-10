@@ -2,7 +2,7 @@
 //! barva systémové lišty, halloweenské dekorace, vánoční sníh a ilustrace.
 
 use leptos::prelude::*;
-use pid_core::season::{Season, season};
+use pid_core::season::{Season, effective_season};
 
 use crate::util::now;
 
@@ -11,16 +11,18 @@ const THEME_COLOR: (&str, &str) = ("#c40c00", "#252525");
 const HALLOWEEN_THEME_COLOR: (&str, &str) = ("#2a2b30", "#2a2b30");
 const VANOCE_THEME_COLOR: (&str, &str) = ("#1f5b3a", "#143823");
 
-/// Dnešní sezóna. Pro test jde vynutit `?vanoce=1` (má přednost) nebo `?halloween=1`.
-pub fn current_season() -> Option<Season> {
+/// Dnešní sezóna, pokud je sezónní vzhled zapnutý (#25). Pro test jde vynutit `?vanoce=1`
+/// (má přednost) nebo `?halloween=1`, i při vypnutém přepínači.
+pub fn current_season(enabled: bool) -> Option<Season> {
     let query = web_sys::window().and_then(|w| w.location().search().ok()).unwrap_or_default();
-    if query.contains("vanoce=1") {
+    let forced = if query.contains("vanoce=1") {
         Some(Season::Vanoce)
     } else if query.contains("halloween=1") {
         Some(Season::Halloween)
     } else {
-        season(now().date_naive())
-    }
+        None
+    };
+    effective_season(forced, enabled, now().date_naive())
 }
 
 fn prefers_dark() -> bool {
@@ -29,9 +31,9 @@ fn prefers_dark() -> bool {
         .is_some_and(|m| m.matches())
 }
 
-/// Nastaví vzhled podle dnešní sezóny a vrátí ji.
-pub fn apply_season() -> Option<Season> {
-    let current = current_season();
+/// Nastaví vzhled podle dnešní sezóny (při `enabled`) a vrátí ji.
+pub fn apply_season(enabled: bool) -> Option<Season> {
+    let current = current_season(enabled);
     let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return current };
     if let Some(html) = doc.document_element() {
         let classes = html.class_list();

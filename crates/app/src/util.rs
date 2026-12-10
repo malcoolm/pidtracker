@@ -74,6 +74,8 @@ pub mod keys {
     pub const ALERTS_SEEN: &str = "pt.alerts_seen";
     pub const PLANNER_BUFFER_MIN: &str = "pt.planner_buffer_min";
     pub const PLANNER_EXCLUDED: &str = "pt.planner_excluded";
+    /// Sezónní vzhled zapnutý (#25); jen v zařízení, výchozí `true`.
+    pub const SEASONAL_LOOK: &str = "pt.seasonal_look";
 }
 
 /// Je aplikace na pozadí (zamčený telefon, jiná aplikace)?

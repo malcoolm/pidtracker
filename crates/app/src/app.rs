@@ -32,10 +32,12 @@ pub fn App() -> impl IntoView {
     crate::reauth::install(state);
 
     // Sezónní vzhled podle data; přepočet při návratu do popředí (např. 5. 11. ráno).
-    let season = RwSignal::new(apply_season());
+    // Přepínač v Nastavení (#25) se projeví hned.
+    let season = RwSignal::new(apply_season(state.seasonal_look.get_untracked()));
     provide_context(SeasonCtx(season));
+    Effect::new(move |_| season.set(apply_season(state.seasonal_look.get())));
     crate::interop::on_visible(move || {
-        season.set(apply_season());
+        season.set(apply_season(state.seasonal_look.get_untracked()));
         state.foreground.update(|n| *n += 1);
     });
 

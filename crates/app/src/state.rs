@@ -87,6 +87,8 @@ pub struct AppState {
     pub alert_count: Memo<usize>,
     /// Rezerva před prvním nástupem při vyhledávání spojení (0–5 min).
     pub planner_buffer_min: RwSignal<u8>,
+    /// Sezónní vzhled (Vánoce, Halloween) zapnutý (#25).
+    pub seasonal_look: RwSignal<bool>,
     /// Druhy dopravy vyloučené z vyhledávání spojení.
     pub planner_excluded: RwSignal<Vec<RouteKind>>,
     /// Sdílená poloha vozů (viz `positions`).
@@ -121,6 +123,7 @@ impl AppState {
             alert_count: Memo::new(|_| 0usize),
             planner_buffer_min: RwSignal::new(ls_get::<u8>(keys::PLANNER_BUFFER_MIN).unwrap_or(2).min(5)),
             planner_excluded: RwSignal::new(ls_get(keys::PLANNER_EXCLUDED).unwrap_or_default()),
+            seasonal_look: RwSignal::new(ls_get::<bool>(keys::SEASONAL_LOOK).unwrap_or(true)),
             positions: RwSignal::new(None),
             positions_subs: RwSignal::new(0),
             positions_in_flight: RwSignal::new(None),
@@ -192,6 +195,12 @@ impl AppState {
     pub fn set_planner_excluded(&self, kinds: Vec<RouteKind>) {
         ls_set(keys::PLANNER_EXCLUDED, &kinds);
         self.planner_excluded.set(kinds);
+    }
+
+    /// Zapne nebo vypne sezónní vzhled a uloží volbu v zařízení (#25).
+    pub fn set_seasonal_look(&self, on: bool) {
+        ls_set(keys::SEASONAL_LOOK, &on);
+        self.seasonal_look.set(on);
     }
 
     pub fn show_toast(&self, msg: impl Into<String>) {

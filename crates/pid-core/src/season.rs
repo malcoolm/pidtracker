@@ -20,6 +20,12 @@ pub fn season(date: NaiveDate) -> Option<Season> {
     }
 }
 
+/// Sezóna, kterou aplikace zobrazí (#25): vynucená pro test má přednost, jinak podle data,
+/// ale jen když uživatel sezónní vzhled nevypnul.
+pub fn effective_season(forced: Option<Season>, enabled: bool, today: NaiveDate) -> Option<Season> {
+    forced.or_else(|| if enabled { season(today) } else { None })
+}
+
 /// Halloweenský vzhled: 24. 10. – 4. 11. včetně, každý rok.
 pub fn is_halloween(date: NaiveDate) -> bool {
     matches!((date.month(), date.day()), (10, 24..) | (11, ..=4))
@@ -82,5 +88,16 @@ mod tests {
         assert_eq!(season(d(12, 1)), Some(Season::Vanoce));
         assert_eq!(season(d(11, 15)), None);
         assert_eq!(season(d(6, 1)), None);
+    }
+
+    #[test]
+    fn effective_season_respects_switch_and_forcing() {
+        let xmas = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+        let plain = NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
+        assert_eq!(effective_season(None, true, xmas), Some(Season::Vanoce));
+        assert_eq!(effective_season(None, false, xmas), None);
+        assert_eq!(effective_season(Some(Season::Halloween), false, plain), Some(Season::Halloween));
+        assert_eq!(effective_season(Some(Season::Vanoce), true, plain), Some(Season::Vanoce));
+        assert_eq!(effective_season(None, true, plain), None);
     }
 }

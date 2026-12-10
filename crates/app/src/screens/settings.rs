@@ -77,6 +77,13 @@ pub fn Settings() -> impl IntoView {
                 <button class="secondary" on:click=save_nick>"Uložit"</button>
             </div>
 
+            <h3>"Vzhled"</h3>
+            <label class="check">
+                <input type="checkbox" prop:checked=move || state.seasonal_look.get()
+                    on:change=move |ev| state.set_seasonal_look(event_target_checked(&ev)) />
+                "Sezónní vzhled (Vánoce, Halloween)"
+            </label>
+
             <h3>"Vyhledávání spojení"</h3>
             <label>
                 "Rezerva před prvním nástupem"
