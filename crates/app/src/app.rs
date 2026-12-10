@@ -25,6 +25,7 @@ pub fn App() -> impl IntoView {
         sync::install_triggers(state);
     });
     timetable_loader::install(state);
+    crate::fleet_loader::install(state);
     update::install(state);
     crate::alerts::install(state);
     crate::positions::install(state);

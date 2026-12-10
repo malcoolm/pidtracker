@@ -40,13 +40,14 @@ pub async fn fill_vehicle(state: AppState, ride_id: String) {
         }
     };
     let Some(vehicle) = fix.label else { return };
+    let fleet = crate::fleet_loader::ready(state).await;
     // Mezitím mohl uživatel číslo zadat ručně – to má přednost.
     let Some(mut current) = state.ride(&ride_id) else { return };
     if current.vehicle.is_empty() {
         current.vehicle = vehicle;
         // Výbava patří k vozu z feedu (#17).
         current.equipment = fix.equipment.to_tokens();
-        state.rides.with_untracked(|all| fill_vehicle_details(&mut current, None, all, true));
+        state.rides.with_untracked(|all| fill_vehicle_details(&mut current, fleet.as_deref(), all, true));
         current.updated_at = now_fixed();
         state.save_ride(current);
     }

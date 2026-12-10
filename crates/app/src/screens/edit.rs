@@ -147,10 +147,11 @@ pub fn Edit(id: String) -> impl IntoView {
         // Jiný vůz → SPZ podle nového vozu, pokud ji uživatel v téže úpravě sám nepřepsal;
         // výbava z feedu patřila původnímu vozu, takže se převezme vždy (#17).
         if vehicle_changed {
+            let fleet = state.fleet.get_untracked();
             if plate_touched {
-                state.rides.with_untracked(|all| on_vehicle_changed_keep_plate(&mut r, all, None));
+                state.rides.with_untracked(|all| on_vehicle_changed_keep_plate(&mut r, all, fleet.as_deref()));
             } else {
-                state.rides.with_untracked(|all| on_vehicle_changed(&mut r, all, None));
+                state.rides.with_untracked(|all| on_vehicle_changed(&mut r, all, fleet.as_deref()));
             }
         }
         r.operator = operator.get_untracked().trim().to_string();

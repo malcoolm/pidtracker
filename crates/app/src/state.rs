@@ -57,6 +57,10 @@ pub enum SyncStatus {
 #[derive(Clone, Copy)]
 pub struct AppState {
     pub tt: RwSignal<TtState>,
+    /// Vozový park ze seznam-autobusu.cz (#18); `None` = není k dispozici.
+    pub fleet: RwSignal<Option<Arc<pid_core::fleet::Fleet>>>,
+    /// První pokus o načtení vozového parku skončil.
+    pub fleet_loaded: RwSignal<bool>,
     pub rides: RwSignal<Vec<Ride>>,
     pub me: RwSignal<Option<String>>,
     pub sheet_id: RwSignal<Option<String>>,
@@ -97,6 +101,8 @@ impl AppState {
     pub fn new() -> Self {
         let mut s = AppState {
             tt: RwSignal::new(TtState::Loading),
+            fleet: RwSignal::new(None),
+            fleet_loaded: RwSignal::new(false),
             rides: RwSignal::new(Vec::new()),
             me: RwSignal::new(ls_get_str(keys::ME)),
             sheet_id: RwSignal::new(Some(crate::config::SHEET_ID.to_string())),

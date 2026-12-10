@@ -135,7 +135,8 @@ fn Running(ride: Ride) -> impl IntoView {
                                     return;
                                 }
                                 r.vehicle = vehicle;
-                                state.rides.with_untracked(|all| on_vehicle_changed(&mut r, all, None));
+                                let fleet = state.fleet.get_untracked();
+                                state.rides.with_untracked(|all| on_vehicle_changed(&mut r, all, fleet.as_deref()));
                                 r.updated_at = now_fixed();
                                 state.save_ride(r);
                             }

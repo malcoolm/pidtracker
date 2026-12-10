@@ -2,6 +2,7 @@ mod alerts;
 mod app;
 mod components;
 mod config;
+mod fleet_loader;
 mod google;
 mod season;
 mod interop;
