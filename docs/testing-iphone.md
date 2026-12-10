@@ -386,3 +386,17 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 - [ ] Úprava jízdy: změna čísla vozu na jiné → výbava zmizí, nebo se převezme z dřívější jízdy
       se stejným vozem.
 - [ ] Po synchronizaci má tabulka Google sloupec AC `equipment` (např. `wheelchair,ac,no-usb`).
+
+## Kontrolní bod X – typ vozu a SPZ ze seznam-autobusu.cz (#18)
+
+- [ ] Nastavení → O aplikaci: řádek „Data o vozech: seznam-autobusu.cz, stav k D. M. RRRR“.
+- [ ] Jízda s dopravcem DPP, v úpravě číslo vozu 9301 → karta v historii „vůz 9301 · Škoda 15T3 (2014)“,
+      v detailu „Typ: Škoda 15T3 · výroba 2014“, odkaz „Vůz na seznam-autobusu.cz ↗“ otevře detail vozu
+      a pod ním „Data: seznam-autobusu.cz, stav k …“.
+- [ ] Probíhající jízda: pod polem „Číslo vozu“ se ukáže typ (např. „SOR NB 12 (2017)“);
+      u regionálního autobusu se doplní SPZ.
+- [ ] Jízda bez čísla vozu: nejdřív ručně SPZ, pak číslo vozu → ručně zadaná SPZ zůstane.
+- [ ] Statistiky: seznam „Typy vozů“ a u „Nejčastější vozy“ i typ.
+- [ ] Metro, vlak a vozy bez evidenčního čísla na webu (KAD BUS, Klatovy, MHD Kolín) typ nemají,
+      žádné prázdné údaje.
+- [ ] Po synchronizaci má tabulka Google sloupec AD `vehicle_type`.
