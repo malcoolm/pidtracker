@@ -43,7 +43,7 @@ Dokumentace:
 ```powershell
 rustup target add wasm32-unknown-unknown
 cargo install trunk --locked
-cargo install cargo-deny --locked
+cargo install cargo-deny --version 0.22.3 --locked   # stejná verze jako v CI
 ```
 
 ## Vývoj

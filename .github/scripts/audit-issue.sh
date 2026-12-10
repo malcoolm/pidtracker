@@ -7,10 +7,20 @@ set -euo pipefail
 TITLE="Zranitelnosti v závislostech (denní audit)"
 file=${1:?použití: audit-issue.sh <deny.json>}
 
-# Řádky „RUSTSEC-… crate“ pro chyby s ID hlášení (vulnerability, unsound, unmaintained).
-found=$(jq -r 'select(.type == "diagnostic") | .fields
-  | select(.severity == "error" and .advisory != null)
-  | "\(.advisory.id) \(.graphs[0].Krate.name // "?")"' "$file" | sort -u)
+# Selhání samotného cargo-deny (chyba v logu, chybí souhrn) nesmí vypadat jako čistý audit.
+if jq -e 'select(.type == "log" and .fields.level == "ERROR")' "$file" >/dev/null \
+  || ! jq -e 'select(.type == "summary")' "$file" >/dev/null; then
+  echo "cargo deny selhal, výsledek auditu není k dispozici:" >&2
+  jq -r 'select(.type == "log") | .fields.message' "$file" >&2 || cat "$file" >&2
+  exit 1
+fi
+
+# Řádky „RUSTSEC-… crate“ pro chyby s ID hlášení (vulnerability, unsound, unmaintained)
+# a „yanked crate verze“ pro stažené verze – obojí zastaví nasazení (#32).
+found=$(jq -r 'select(.type == "diagnostic") | .fields | select(.severity == "error")
+  | if .advisory != null then "\(.advisory.id) \(.graphs[0].Krate.name // "?")"
+    elif .code == "yanked" then "yanked \(.graphs[0].Krate.name // "?") \(.graphs[0].Krate.version // "?")"
+    else empty end' "$file" | sort -u)
 
 if [ -z "$found" ]; then
   echo "bez nálezů"
@@ -30,8 +40,8 @@ else
 fi
 
 new=""
-while read -r id crate; do
-  grep -q "$id" <<<"$existing" || new+="- $id $crate"$'\n'
+while read -r line; do
+  grep -qF -- "$line" <<<"$existing" || new+="- $line"$'\n'
 done <<<"$found"
 
 if [ -z "$new" ]; then
@@ -41,7 +51,7 @@ fi
 
 run=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}
 if [ -z "$number" ]; then
-  body="Denní \`cargo deny check advisories\` našel hlášení RustSec:"$'\n\n'"$new"$'\n'"Běh: $run"$'\n\n'"Vyřešit opravou závislosti, nebo vědomou výjimkou v \`deny.toml\` s komentářem; jinak zastaví pondělní nasazení (#32)."
+  body="Denní \`cargo deny check advisories\` našel hlášení RustSec nebo stažené (yanked) verze:"$'\n\n'"$new"$'\n'"Běh: $run"$'\n\n'"Vyřešit opravou závislosti, nebo vědomou výjimkou v \`deny.toml\` s komentářem; jinak zastaví pondělní nasazení (#32)."
   if [ "${DRY_RUN:-}" = 1 ]; then echo "založit issue: $TITLE"; echo "$new"; exit 0; fi
   gh issue create --title "$TITLE" --label chyba --label "k probrání" --body "$body"
 else

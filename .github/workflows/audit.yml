@@ -21,7 +21,7 @@ jobs:
         run: rustup toolchain install
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          tool: cargo-deny
+          tool: cargo-deny@0.22.3
       - name: cargo deny check advisories
         run: cargo deny --format json check advisories 2> deny.json || true
       - name: Test skriptu
