@@ -130,6 +130,8 @@ pub struct PersonStats {
     pub by_operator: Vec<(String, u32)>,
     /// Nejčastější vozy (max. 10), sestupně (bez neznámého vozu).
     pub by_vehicle: Vec<VehicleCount>,
+    /// Počty jízd podle typu vozu (#18), sestupně (bez neznámého typu).
+    pub by_vehicle_type: Vec<(String, u32)>,
     /// Týden → dny Po..Ne, měsíc → dny 1..N, rok → měsíce 1..12, celkem → roky.
     pub series: Vec<(String, u32)>,
 }
@@ -140,6 +142,8 @@ pub struct VehicleCount {
     pub rides: u32,
     /// Nejnovější známá SPZ vozu v období.
     pub plate: Option<String>,
+    /// Nejnovější známý typ vozu (#18).
+    pub vehicle_type: Option<String>,
 }
 
 fn local_date(r: &Ride) -> NaiveDate {
@@ -237,6 +241,7 @@ fn person_stats(person: String, rides: Vec<&Ride>, all: &[Ride], period: Period,
     let mut routes = HashMap::new();
     let mut operators = HashMap::new();
     let mut vehicles = HashMap::new();
+    let mut vehicle_types = HashMap::new();
     for r in &rides {
         *kinds.entry(r.kind()).or_insert(0) += 1;
         *routes.entry(r.route_short_name.clone()).or_insert(0) += 1;
@@ -246,6 +251,9 @@ fn person_stats(person: String, rides: Vec<&Ride>, all: &[Ride], period: Period,
         if !r.vehicle.trim().is_empty() {
             *vehicles.entry(r.vehicle.trim().to_string()).or_insert(0) += 1;
         }
+        if !r.vehicle_type.trim().is_empty() {
+            *vehicle_types.entry(r.vehicle_type.trim().to_string()).or_insert(0) += 1;
+        }
     }
     let mut top_routes = sorted_counts(routes);
     top_routes.truncate(TOP_ROUTES);
@@ -254,7 +262,12 @@ fn person_stats(person: String, rides: Vec<&Ride>, all: &[Ride], period: Period,
     // SPZ ze všech jízd vozu (i jiné osoby a mimo období) – vůz má pořád stejnou.
     let by_vehicle = by_vehicle
         .into_iter()
-        .map(|(vehicle, n)| VehicleCount { plate: crate::ride::known_plate(all, &vehicle), vehicle, rides: n })
+        .map(|(vehicle, n)| VehicleCount {
+            plate: crate::ride::known_plate(all, &vehicle),
+            vehicle_type: crate::ride::known_type(all, &vehicle),
+            vehicle,
+            rides: n,
+        })
         .collect();
     let dates: Vec<NaiveDate> = rides.iter().map(|r| local_date(r)).collect();
     PersonStats {
@@ -265,6 +278,7 @@ fn person_stats(person: String, rides: Vec<&Ride>, all: &[Ride], period: Period,
         by_kind: sorted_counts(kinds),
         by_operator: sorted_counts(operators),
         by_vehicle,
+        by_vehicle_type: sorted_counts(vehicle_types),
         top_routes,
         series: series(period, &dates),
     }
@@ -509,8 +523,29 @@ mod operator_vehicle_tests {
             vehicle: vehicle.into(),
             rides,
             plate: plate.map(Into::into),
+            vehicle_type: None,
         };
         assert_eq!(p.by_vehicle, vec![v("8758", 2, Some("1AB 2345")), v("1234", 1, None), v("9355", 1, None)]);
+    }
+
+    #[test]
+    fn aggregates_by_vehicle_type() {
+        let typed = |id: &str, vehicle: &str, t: &str| {
+            let mut r = mk(id, "DPP", vehicle, "2026-10-05T08:00:00+02:00");
+            r.vehicle_type = t.into();
+            r
+        };
+        let rides = vec![
+            typed("1", "9301", "Škoda 15T3"),
+            typed("2", "9302", "Škoda 15T3"),
+            typed("3", "8775", "SOR NB 12"),
+            typed("4", "9301", ""),
+        ];
+        let s = compute(&rides, &StatsQuery { period: Period::All, persons: vec![] }, &|_| None);
+        let p = &s[0];
+        assert_eq!(p.by_vehicle_type, vec![("Škoda 15T3".into(), 2), ("SOR NB 12".into(), 1)]);
+        let v9301 = p.by_vehicle.iter().find(|v| v.vehicle == "9301").unwrap();
+        assert_eq!(v9301.vehicle_type.as_deref(), Some("Škoda 15T3"));
     }
 
     #[test]
