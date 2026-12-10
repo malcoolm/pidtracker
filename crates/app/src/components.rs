@@ -117,9 +117,10 @@ pub fn RideRow(ride: Ride) -> impl IntoView {
     let vehicle = {
         let ride = ride.clone();
         move || {
-            (!ride.vehicle.is_empty()).then(|| {
+            // Bez čísla vozu jen ručně zadaný typ (#38).
+            (!ride.vehicle.is_empty() || !ride.vehicle_type.trim().is_empty()).then(|| {
                 let fleet = state.fleet.get();
-                let mut parts = vec![ride.vehicle.clone()];
+                let mut parts: Vec<String> = (!ride.vehicle.is_empty()).then(|| ride.vehicle.clone()).into_iter().collect();
                 if !ride.license_plate.trim().is_empty() {
                     parts.push(ride.license_plate.trim().to_string());
                 }

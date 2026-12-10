@@ -2,7 +2,7 @@
 
 use gloo_net::http::Request;
 use leptos::prelude::WithUntracked;
-use pid_core::ride::fill_vehicle_details;
+use pid_core::ride::fill_from_feed;
 use pid_core::realtime::{Delays, POSITIONS_MAX_AGE_MS, TRIP_UPDATES_URL, VEHICLE_POSITIONS_URL, VehicleFix, parse_trip_delays, vehicle_fix, vehicle_for_trip};
 
 use crate::state::AppState;
@@ -47,7 +47,7 @@ pub async fn fill_vehicle(state: AppState, ride_id: String) {
         current.vehicle = vehicle;
         // Výbava patří k vozu z feedu (#17).
         current.equipment = fix.equipment.to_tokens();
-        state.rides.with_untracked(|all| fill_vehicle_details(&mut current, fleet.as_deref(), all, true));
+        state.rides.with_untracked(|all| fill_from_feed(&mut current, fleet.as_deref(), all));
         current.updated_at = now_fixed();
         state.save_ride(current);
     }

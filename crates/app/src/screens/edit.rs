@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeZone};
 use leptos::prelude::*;
-use pid_core::ride::{Equipment, Ride, RideStatus, RouteKind, change_vehicle, fill_vehicle_details};
+use pid_core::ride::{Equipment, Ride, RideStatus, RouteKind, apply_typed_type, change_vehicle, fill_vehicle_details};
 use pid_core::time::TZ;
 use pid_core::timetable::query::DepartureSource;
 
@@ -44,6 +44,11 @@ pub fn Edit(id: String) -> impl IntoView {
     let line = RwSignal::new(ride.route_short_name.clone());
     let vehicle = RwSignal::new(ride.vehicle.clone());
     let plate = RwSignal::new(ride.license_plate.clone());
+    // Typ vozu (#38): předvyplněný zobrazovaným typem; uloží se jen změněný.
+    let type_prefill = pid_core::fleet::vehicle_info(&ride, state.fleet.get_untracked().as_deref())
+        .map(|i| i.vehicle_type)
+        .unwrap_or_default();
+    let vtype = RwSignal::new(type_prefill.clone());
     let note = RwSignal::new(ride.note.clone());
     let operator = RwSignal::new(ride.operator.clone());
     let equipment = equipment_text(&ride.equipment);
@@ -154,6 +159,7 @@ pub fn Edit(id: String) -> impl IntoView {
         } else if operator_changed {
             state.rides.with_untracked(|all| fill_vehicle_details(&mut r, fleet.as_deref(), all, true));
         }
+        apply_typed_type(&mut r, &type_prefill, &vtype.get_untracked());
         r.note = note.get_untracked().trim().to_string();
         r.alight_time = at;
         if at.is_some() {
@@ -212,6 +218,10 @@ pub fn Edit(id: String) -> impl IntoView {
             <label>"Číslo vozu"
                 <input type="text" inputmode="numeric" prop:value=move || vehicle.get()
                     on:input=move |ev| vehicle.set(event_target_value(&ev)) />
+            </label>
+            <label>"Typ vozu"
+                <input type="text" placeholder="např. Škoda 15T" prop:value=move || vtype.get()
+                    on:input=move |ev| vtype.set(event_target_value(&ev)) />
             </label>
             {equipment.map(|t| view! { <p class="muted small">"Výbava: " {t}</p> })}
             <VehicleTypeInfo ride=ride.clone() />
