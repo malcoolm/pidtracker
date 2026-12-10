@@ -177,6 +177,8 @@ fn dist(public_url: &str, data: DataSource) -> Result<()> {
         );
     }
 
+    fleet::bundle(&root, &dist)?;
+
     println!("dist hotov: {} ({build_id})", dist.display());
     Ok(())
 }

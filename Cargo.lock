@@ -2889,9 +2889,11 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "csv",
  "gtfs-prep",
  "pid-core",
  "scraper",
+ "serde",
  "serde_json",
 ]
 

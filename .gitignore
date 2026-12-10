@@ -1,6 +1,7 @@
 /target
 /dist
 /.gtfs
+/.vozovy-park-cache
 /.superpowers
 /crates/app/public/data
 .DS_Store

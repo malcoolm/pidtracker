@@ -1,0 +1,226 @@
+//! Převodní tabulka dopravců, CSV vozového parku a převod pro aplikaci (#18).
+
+use std::collections::{BTreeMap, HashMap};
+
+use anyhow::{Context, Result, bail};
+use pid_core::fleet::{FleetFile, FleetOperator, FleetVehicle};
+use serde::{Deserialize, Serialize};
+
+use crate::fleet::parse::FleetPage;
+
+/// Řádek `data/vozovy-park-dopravci.csv`: název dopravce z GTFS → `iddopravce` webu.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct OperatorRow {
+    #[serde(rename = "gtfs_nazev")]
+    pub gtfs_name: String,
+    #[serde(rename = "iddopravce")]
+    pub site_id: u32,
+}
+
+/// Řádek `data/vozovy-park.csv`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FleetRow {
+    #[serde(rename = "dopravce")]
+    pub operator: String,
+    #[serde(rename = "cislo")]
+    pub number: String,
+    #[serde(rename = "typ")]
+    pub vehicle_type: String,
+    #[serde(rename = "rok")]
+    pub year: Option<u16>,
+    #[serde(rename = "spz")]
+    pub plate: String,
+}
+
+pub fn read_operators(csv: &str) -> Result<Vec<OperatorRow>> {
+    csv::Reader::from_reader(csv.as_bytes())
+        .deserialize()
+        .collect::<Result<Vec<OperatorRow>, _>>()
+        .context("čtení převodní tabulky dopravců")
+}
+
+/// Řádky CSV ze stažených stránek. Vůz patří stahovanému dopravci; objeví-li se stejný vůz
+/// (`car_id`) u víc dopravců, zůstane výskyt, kde je dopravce stránky jeho aktuálním dopravcem.
+pub fn build_rows(pages: &[(OperatorRow, Vec<FleetPage>)]) -> Vec<FleetRow> {
+    // car_id → (je u aktuálního dopravce, řádek)
+    let mut by_car: HashMap<String, (bool, FleetRow)> = HashMap::new();
+    for (op, op_pages) in pages {
+        for page in op_pages {
+            for v in &page.vehicles {
+                let current = v.current_operator == page.heading_operator;
+                let row = FleetRow {
+                    operator: op.gtfs_name.clone(),
+                    number: v.number.clone(),
+                    vehicle_type: v.vehicle_type.clone(),
+                    year: v.year,
+                    plate: v.plate.clone(),
+                };
+                match by_car.get(&v.car_id) {
+                    Some((true, _)) => {}
+                    Some((false, _)) if !current => {}
+                    _ => {
+                        by_car.insert(v.car_id.clone(), (current, row));
+                    }
+                }
+            }
+        }
+    }
+    let mut rows: Vec<FleetRow> = by_car.into_values().map(|(_, r)| r).collect();
+    rows.sort_by(|a, b| {
+        let num = |r: &FleetRow| r.number.parse::<u64>().unwrap_or(u64::MAX);
+        (a.operator.as_str(), num(a), a.number.as_str()).cmp(&(b.operator.as_str(), num(b), b.number.as_str()))
+    });
+    rows
+}
+
+/// Chyba, pokud dopravce, který měl v předchozím CSV vozy, má teď žádné
+/// (změna webu nebo neprošlé ověření by jinak přepsaly dobrá data).
+pub fn check_not_worse(rows: &[FleetRow], previous: Option<&str>) -> Result<()> {
+    let Some(prev) = previous else { return Ok(()) };
+    let mut before: BTreeMap<String, usize> = BTreeMap::new();
+    for r in read_csv(prev)? {
+        *before.entry(r.operator).or_default() += 1;
+    }
+    let lost: Vec<String> = before
+        .into_iter()
+        .filter(|(op, n)| *n > 0 && !rows.iter().any(|r| &r.operator == op))
+        .map(|(op, n)| format!("{op} (dřív {n} vozů)"))
+        .collect();
+    if !lost.is_empty() {
+        bail!("dopravci bez vozů, CSV se nepřepisuje: {}", lost.join(", "));
+    }
+    Ok(())
+}
+
+pub fn write_csv(rows: &[FleetRow]) -> String {
+    let mut w = csv::WriterBuilder::new().terminator(csv::Terminator::Any(b'\n')).from_writer(Vec::new());
+    for r in rows {
+        w.serialize(r).expect("zápis CSV do paměti");
+    }
+    String::from_utf8(w.into_inner().expect("zápis CSV do paměti")).expect("CSV je UTF-8")
+}
+
+pub fn read_csv(csv: &str) -> Result<Vec<FleetRow>> {
+    csv::Reader::from_reader(csv.as_bytes())
+        .deserialize()
+        .collect::<Result<Vec<FleetRow>, _>>()
+        .context("čtení vozovy-park.csv")
+}
+
+/// Soubor pro aplikaci. Vozy dopravce, který v převodní tabulce není, se vynechají.
+pub fn to_fleet_file(rows: &[FleetRow], operators: &[OperatorRow], downloaded: &str) -> FleetFile {
+    let index: HashMap<&str, u16> =
+        operators.iter().enumerate().map(|(i, o)| (o.gtfs_name.as_str(), i as u16)).collect();
+    FleetFile {
+        downloaded: downloaded.to_string(),
+        operators: operators
+            .iter()
+            .map(|o| FleetOperator { gtfs_name: o.gtfs_name.clone(), site_id: o.site_id })
+            .collect(),
+        vehicles: rows
+            .iter()
+            .filter_map(|r| {
+                Some(FleetVehicle {
+                    operator: *index.get(r.operator.as_str())?,
+                    number: r.number.clone(),
+                    vehicle_type: r.vehicle_type.clone(),
+                    year: r.year,
+                    plate: r.plate.clone(),
+                })
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fleet::parse::{FleetPage, ScrapedVehicle, parse_page};
+
+    const OPERATORS: &str = include_str!("../../../data/vozovy-park-dopravci.csv");
+    const KOKORIN: &str = include_str!("../../tests/fixtures/vozovy-park/kokorinsky-sok-1102-p1.html");
+
+    fn op(name: &str, id: u32) -> OperatorRow {
+        OperatorRow { gtfs_name: name.into(), site_id: id }
+    }
+
+    fn sv(car: &str, number: &str, current: &str) -> ScrapedVehicle {
+        ScrapedVehicle {
+            car_id: car.into(),
+            number: number.into(),
+            vehicle_type: "SOR NB 12".into(),
+            year: Some(2020),
+            plate: String::new(),
+            current_operator: current.into(),
+        }
+    }
+
+    fn page(heading: &str, vehicles: Vec<ScrapedVehicle>) -> FleetPage {
+        FleetPage { heading_operator: heading.into(), vehicles, has_next: false }
+    }
+
+    #[test]
+    fn reads_operator_table_from_repo() {
+        let ops = read_operators(OPERATORS).unwrap();
+        assert_eq!(ops.len(), 34);
+        assert!(ops.iter().any(|o| o.gtfs_name == "ČSAD Střední Čechy , a.s." && o.site_id == 398));
+    }
+
+    #[test]
+    fn csv_roundtrip_and_sorting() {
+        let kok = op("Kokořínský SOK s.r.o.", 1102);
+        let rows = build_rows(&[(kok, vec![parse_page(KOKORIN, 1)])]);
+        assert_eq!(rows.len(), 9);
+        assert_eq!(
+            rows[0],
+            FleetRow {
+                operator: "Kokořínský SOK s.r.o.".into(),
+                number: "1357".into(),
+                vehicle_type: "KHMC Mercedes-Benz Sprinter 519 BlueTEC".into(),
+                year: Some(2016),
+                plate: "3SC 3505".into(),
+            }
+        );
+        let csv = write_csv(&rows);
+        assert!(csv.starts_with("dopravce,cislo,typ,rok,spz\n"));
+        assert_eq!(read_csv(&csv).unwrap(), rows);
+
+        let a = op("A", 1);
+        let numeric = build_rows(&[(a, vec![page("A", vec![sv("1", "1000", "A"), sv("2", "999", "A")])])]);
+        assert_eq!(numeric.iter().map(|r| r.number.as_str()).collect::<Vec<_>>(), ["999", "1000"]);
+    }
+
+    #[test]
+    fn duplicate_car_keeps_current_operator() {
+        let rows = build_rows(&[
+            (op("A s.r.o.", 1), vec![page("A", vec![sv("77", "100", "B")])]),
+            (op("B s.r.o.", 2), vec![page("B", vec![sv("77", "100", "B")])]),
+        ]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].operator, "B s.r.o.");
+    }
+
+    #[test]
+    fn refuses_to_write_when_operator_empty() {
+        let prev = "dopravce,cislo,typ,rok,spz\nABOUT ME s.r.o.,1904,SOR CN 12,2019,\nABOUT ME s.r.o.,1905,SOR CN 12,2019,\n";
+        let err = check_not_worse(&[], Some(prev)).unwrap_err().to_string();
+        assert!(err.contains("ABOUT ME s.r.o."), "{err}");
+        assert!(check_not_worse(&[], None).is_ok());
+    }
+
+    #[test]
+    fn to_fleet_file_indexes_operators() {
+        let ops = vec![op("A s.r.o.", 1), op("B s.r.o.", 2)];
+        let rows = vec![FleetRow {
+            operator: "B s.r.o.".into(),
+            number: "5".into(),
+            vehicle_type: "T".into(),
+            year: None,
+            plate: "1AB".into(),
+        }];
+        let f = to_fleet_file(&rows, &ops, "2026-12-10");
+        assert_eq!(f.downloaded, "2026-12-10");
+        assert_eq!(f.operators[usize::from(f.vehicles[0].operator)].site_id, 2);
+        assert_eq!(f.vehicles[0].plate, "1AB");
+    }
+}
