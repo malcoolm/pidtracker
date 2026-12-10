@@ -1,6 +1,7 @@
 //! Model jízdy.
 
 use chrono::{DateTime, FixedOffset};
+use crate::fleet::Fleet;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,17 +164,55 @@ pub fn known_plate(rides: &[Ride], vehicle: &str) -> Option<String> {
         .map(|r| r.license_plate.trim().to_string())
 }
 
-/// Po změně čísla vozu: SPZ a výbava podle jiných jízd nového vozu, jinak prázdné
-/// (původní patřily jinému vozu).
-pub fn on_vehicle_changed(ride: &mut Ride, all: &[Ride]) {
-    let others: Vec<Ride> = all.iter().filter(|r| r.id != ride.id).cloned().collect();
-    ride.license_plate = known_plate(&others, &ride.vehicle).unwrap_or_default();
-    on_vehicle_changed_equipment(ride, all);
+/// Typ vozu z nejnovější nesmazané jízdy se stejným číslem vozu, která ho má vyplněný (#18).
+pub fn known_type(rides: &[Ride], vehicle: &str) -> Option<String> {
+    let vehicle = vehicle.trim();
+    if vehicle.is_empty() {
+        return None;
+    }
+    rides
+        .iter()
+        .filter(|r| !r.deleted && r.vehicle.trim() == vehicle && !r.vehicle_type.trim().is_empty())
+        .max_by_key(|r| r.board_time)
+        .map(|r| r.vehicle_type.trim().to_string())
 }
 
-/// Po změně čísla vozu jen výbava (#17): podle jiných jízd nového vozu, jinak prázdná.
-/// Pro případ, kdy uživatel SPZ zadal ručně a ta se přepisovat nemá.
-pub fn on_vehicle_changed_equipment(ride: &mut Ride, all: &[Ride]) {
+/// Doplní typ a SPZ vozu (#18). Pořadí zdrojů: vozový park, pak jiné jízdy téhož vozu.
+/// `keep_plate` = neprázdná SPZ jízdy je zadaná ručně a nepřepisuje se.
+pub fn fill_vehicle_details(ride: &mut Ride, fleet: Option<&Fleet>, all: &[Ride], keep_plate: bool) {
+    let others: Vec<Ride> = all.iter().filter(|r| r.id != ride.id).cloned().collect();
+    let found = fleet.and_then(|f| f.find(&ride.operator, &ride.vehicle));
+    ride.vehicle_type = found
+        .as_ref()
+        .map(|f| f.vehicle.vehicle_type.clone())
+        .or_else(|| known_type(&others, &ride.vehicle))
+        .unwrap_or_default();
+    if keep_plate && !ride.license_plate.trim().is_empty() {
+        return;
+    }
+    ride.license_plate = found
+        .as_ref()
+        .map(|f| f.vehicle.plate.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .or_else(|| known_plate(&others, &ride.vehicle))
+        .unwrap_or_default();
+}
+
+/// Po změně čísla vozu: výbava, typ a SPZ podle nového vozu, jinak prázdné
+/// (původní patřily jinému vozu).
+pub fn on_vehicle_changed(ride: &mut Ride, all: &[Ride], fleet: Option<&Fleet>) {
+    take_known_equipment(ride, all);
+    fill_vehicle_details(ride, fleet, all, false);
+}
+
+/// Po změně čísla vozu, když uživatel v téže úpravě zadal SPZ ručně: ta se nepřepisuje.
+pub fn on_vehicle_changed_keep_plate(ride: &mut Ride, all: &[Ride], fleet: Option<&Fleet>) {
+    take_known_equipment(ride, all);
+    fill_vehicle_details(ride, fleet, all, true);
+}
+
+/// Výbava (#17) podle jiných jízd nového vozu, jinak prázdná.
+fn take_known_equipment(ride: &mut Ride, all: &[Ride]) {
     ride.equipment = all
         .iter()
         .filter(|r| r.id != ride.id && !r.deleted && !r.equipment.trim().is_empty())
@@ -239,20 +278,6 @@ impl Equipment {
     /// Řádky detailu vozu: „♿ bezbariérový“, „❄ bez klimatizace“ …; neznámé se vynechají.
     pub fn lines_cs(&self) -> Vec<String> {
         self.items().map(|(v, (_, _, icon, yes, no))| format!("{icon} {}", if v { yes } else { no })).collect()
-    }
-}
-
-/// Doplní prázdnou SPZ podle dřívějších jízd stejného vozu. Vrací, zda se něco změnilo.
-pub fn apply_known_plate(ride: &mut Ride, all: &[Ride]) -> bool {
-    if !ride.license_plate.trim().is_empty() {
-        return false;
-    }
-    match known_plate(all, &ride.vehicle) {
-        Some(p) => {
-            ride.license_plate = p;
-            true
-        }
-        None => false,
     }
 }
 
@@ -357,16 +382,6 @@ mod plate_tests {
         assert_eq!(known_plate(&[deleted], "8758"), None);
     }
 
-    #[test]
-    fn apply_known_plate_keeps_manual_value() {
-        let all = vec![ride("1", "8758", "1AB 2345", "2026-10-05T08:00:00+02:00")];
-        let mut r = ride("2", "8758", "", "2026-10-06T08:00:00+02:00");
-        assert!(apply_known_plate(&mut r, &all));
-        assert_eq!(r.license_plate, "1AB 2345");
-        let mut manual = ride("3", "8758", "9XY 9999", "2026-10-06T08:00:00+02:00");
-        assert!(!apply_known_plate(&mut manual, &all));
-        assert_eq!(manual.license_plate, "9XY 9999");
-    }
 }
 
 #[cfg(test)]
@@ -386,7 +401,7 @@ mod vehicle_change_tests {
     fn new_vehicle_takes_its_known_plate() {
         let all = vec![ride("1", "9355", "2CD 0000"), ride("2", "8758", "1AB 2345")];
         let mut r = ride("2", "9355", "1AB 2345");
-        on_vehicle_changed(&mut r, &all);
+        on_vehicle_changed(&mut r, &all, None);
         assert_eq!(r.license_plate, "2CD 0000");
     }
 
@@ -394,7 +409,7 @@ mod vehicle_change_tests {
     fn unknown_new_vehicle_clears_old_plate() {
         let all = vec![ride("2", "8758", "1AB 2345")];
         let mut r = ride("2", "1234", "1AB 2345");
-        on_vehicle_changed(&mut r, &all);
+        on_vehicle_changed(&mut r, &all, None);
         assert_eq!(r.license_plate, "");
     }
 
@@ -403,7 +418,7 @@ mod vehicle_change_tests {
         // Uložená podoba téže jízdy (stejné číslo vozu) nesmí vrátit SPZ, kterou uživatel právě smazal.
         let all = vec![ride("2", "8758", "1AB 2345")];
         let mut r = ride("2", "8758", "");
-        on_vehicle_changed(&mut r, &all);
+        on_vehicle_changed(&mut r, &all, None);
         assert_eq!(r.license_plate, "");
     }
 
@@ -472,10 +487,112 @@ mod equipment_tests {
             ride("b", "9100", "wheelchair,ac,usb", "2026-11-02T08:00:00+01:00"),
         ];
         let mut r = ride("c", "9100", "no-wheelchair", "2026-11-03T08:00:00+01:00");
-        on_vehicle_changed(&mut r, &all);
+        on_vehicle_changed(&mut r, &all, None);
         assert_eq!(r.equipment, "wheelchair,ac,usb");
         r.vehicle = "1234".into();
-        on_vehicle_changed(&mut r, &all);
+        on_vehicle_changed(&mut r, &all, None);
         assert_eq!(r.equipment, "");
+    }
+}
+
+#[cfg(test)]
+mod fleet_fill_tests {
+    use super::tests::sample_ride;
+    use super::*;
+    use crate::fleet::{Fleet, FleetFile, FleetOperator, FleetVehicle};
+
+    const DPP: &str = "Dopravní podnik hl. m. Prahy, akciová společnost";
+
+    fn fleet() -> Fleet {
+        let v = |n: &str, t: &str, y, p: &str| FleetVehicle {
+            operator: 0,
+            number: n.into(),
+            vehicle_type: t.into(),
+            year: Some(y),
+            plate: p.into(),
+        };
+        Fleet::new(FleetFile {
+            downloaded: "2026-12-10".into(),
+            operators: vec![FleetOperator { gtfs_name: DPP.into(), site_id: 106 }],
+            vehicles: vec![v("9301", "Škoda 15T3", 2014, ""), v("8775", "SOR NB 12", 2017, "1AB 1111")],
+        })
+    }
+
+    fn ride(id: &str, vehicle: &str, plate: &str, vehicle_type: &str) -> Ride {
+        let mut r = sample_ride();
+        r.id = id.into();
+        r.operator = DPP.into();
+        r.vehicle = vehicle.into();
+        r.license_plate = plate.into();
+        r.vehicle_type = vehicle_type.into();
+        r
+    }
+
+    #[test]
+    fn fill_type_and_plate_from_fleet() {
+        let mut r = ride("a", "8775", "", "");
+        fill_vehicle_details(&mut r, Some(&fleet()), &[], false);
+        assert_eq!((r.vehicle_type.as_str(), r.license_plate.as_str()), ("SOR NB 12", "1AB 1111"));
+    }
+
+    #[test]
+    fn fill_keeps_manual_plate() {
+        let mut r = ride("a", "8775", "9ZZ 9999", "");
+        fill_vehicle_details(&mut r, Some(&fleet()), &[], true);
+        assert_eq!((r.vehicle_type.as_str(), r.license_plate.as_str()), ("SOR NB 12", "9ZZ 9999"));
+    }
+
+    #[test]
+    fn fill_fleet_beats_history() {
+        let all = vec![ride("old", "8775", "OLD 0000", "Karosa")];
+        let mut r = ride("a", "8775", "", "");
+        fill_vehicle_details(&mut r, Some(&fleet()), &all, false);
+        assert_eq!((r.vehicle_type.as_str(), r.license_plate.as_str()), ("SOR NB 12", "1AB 1111"));
+    }
+
+    #[test]
+    fn fill_without_fleet_uses_history() {
+        let all = vec![ride("old", "4001", "1AA 0001", "Tatra T3")];
+        let mut r = ride("a", "4001", "", "");
+        fill_vehicle_details(&mut r, None, &all, false);
+        assert_eq!((r.vehicle_type.as_str(), r.license_plate.as_str()), ("Tatra T3", "1AA 0001"));
+    }
+
+    #[test]
+    fn fill_history_when_fleet_has_no_plate() {
+        // 9301 je ve vozovém parku bez SPZ → SPZ z historie, typ z vozového parku.
+        let all = vec![ride("old", "9301", "1AA 0002", "Tatra")];
+        let mut r = ride("a", "9301", "", "");
+        fill_vehicle_details(&mut r, Some(&fleet()), &all, false);
+        assert_eq!((r.vehicle_type.as_str(), r.license_plate.as_str()), ("Škoda 15T3", "1AA 0002"));
+    }
+
+    #[test]
+    fn fill_unknown_vehicle_clears_type() {
+        let mut r = ride("a", "123456", "1AB 1111", "SOR NB 12");
+        fill_vehicle_details(&mut r, Some(&fleet()), &[], false);
+        assert_eq!((r.vehicle_type.as_str(), r.license_plate.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn fill_ignores_own_stored_version() {
+        let all = vec![ride("a", "4001", "1AA 0001", "Tatra T3")];
+        let mut r = ride("a", "4001", "", "");
+        fill_vehicle_details(&mut r, None, &all, false);
+        assert_eq!((r.vehicle_type.as_str(), r.license_plate.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn on_vehicle_changed_keep_plate_keeps_typed_plate() {
+        let mut r = ride("a", "9301", "4XY 0004", "SOR NB 12");
+        on_vehicle_changed_keep_plate(&mut r, &[], Some(&fleet()));
+        assert_eq!((r.vehicle_type.as_str(), r.license_plate.as_str()), ("Škoda 15T3", "4XY 0004"));
+    }
+
+    #[test]
+    fn on_vehicle_changed_takes_fleet_plate() {
+        let mut r = ride("a", "8775", "OLD 0000", "Škoda 15T3");
+        on_vehicle_changed(&mut r, &[], Some(&fleet()));
+        assert_eq!((r.vehicle_type.as_str(), r.license_plate.as_str()), ("SOR NB 12", "1AB 1111"));
     }
 }

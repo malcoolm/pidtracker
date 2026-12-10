@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeZone};
 use leptos::prelude::*;
-use pid_core::ride::{Equipment, Ride, RideStatus, RouteKind, on_vehicle_changed, on_vehicle_changed_equipment};
+use pid_core::ride::{Equipment, Ride, RideStatus, RouteKind, on_vehicle_changed, on_vehicle_changed_keep_plate};
 use pid_core::time::TZ;
 use pid_core::timetable::query::DepartureSource;
 
@@ -148,9 +148,9 @@ pub fn Edit(id: String) -> impl IntoView {
         // výbava z feedu patřila původnímu vozu, takže se převezme vždy (#17).
         if vehicle_changed {
             if plate_touched {
-                state.rides.with_untracked(|all| on_vehicle_changed_equipment(&mut r, all));
+                state.rides.with_untracked(|all| on_vehicle_changed_keep_plate(&mut r, all, None));
             } else {
-                state.rides.with_untracked(|all| on_vehicle_changed(&mut r, all));
+                state.rides.with_untracked(|all| on_vehicle_changed(&mut r, all, None));
             }
         }
         r.operator = operator.get_untracked().trim().to_string();
