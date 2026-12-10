@@ -113,19 +113,29 @@ pub fn RideRow(ride: Ride) -> impl IntoView {
     };
     let duration = ride.duration_minutes().filter(|m| *m >= 0).map(duration_label);
     let unfinished = ride.status == RideStatus::InProgress;
-    let vehicle = (!ride.vehicle.is_empty()).then(|| {
-        let mut v = match ride.license_plate.trim() {
-            "" => ride.vehicle.clone(),
-            plate => format!("{} · {plate}", ride.vehicle),
-        };
-        // Ikony výbavy jen toho, co vůz má: „vůz 8758 ♿❄“ (#17).
-        let icons = pid_core::ride::Equipment::from_tokens(&ride.equipment).icons();
-        if !icons.is_empty() {
-            v.push(' ');
-            v.push_str(&icons);
+    // „vůz 9301 · 1AB 2345 · Škoda 15T3 (2014) ♿❄“; typ až po načtení vozového parku (#17, #18).
+    let vehicle = {
+        let ride = ride.clone();
+        move || {
+            (!ride.vehicle.is_empty()).then(|| {
+                let fleet = state.fleet.get();
+                let mut parts = vec![ride.vehicle.clone()];
+                if !ride.license_plate.trim().is_empty() {
+                    parts.push(ride.license_plate.trim().to_string());
+                }
+                if let Some(info) = pid_core::fleet::vehicle_info(&ride, fleet.as_deref()) {
+                    parts.push(info.short_label());
+                }
+                let mut v = parts.join(" · ");
+                let icons = pid_core::ride::Equipment::from_tokens(&ride.equipment).icons();
+                if !icons.is_empty() {
+                    v.push(' ');
+                    v.push_str(&icons);
+                }
+                v
+            })
         }
-        v
-    });
+    };
     let has_note = !ride.note.trim().is_empty();
     view! {
         <button class="ride-row" on:click=move |_| state.screen.set(Screen::Edit(id.clone()))>
@@ -135,13 +145,29 @@ pub fn RideRow(ride: Ride) -> impl IntoView {
                 <span class="ride-meta">
                     {times}
                     {duration.map(|d| format!(" · {d}"))}
-                    {vehicle.map(|v| format!(" · vůz {v}"))}
+                    {move || vehicle().map(|v| format!(" · vůz {v}"))}
                     {who.map(|w| format!(" · {w}"))}
                     {has_note.then_some(" · 📝")}
                     {unfinished.then(|| view! { <span class="tag">"neukončeno"</span> })}
                 </span>
             </span>
         </button>
+    }
+}
+
+/// Typ vozu, odkaz na jeho stránku a zdroj dat (#18); nic, když typ neznáme.
+#[component]
+pub fn VehicleTypeInfo(ride: Ride) -> impl IntoView {
+    let state = expect_context::<AppState>();
+    move || {
+        let fleet = state.fleet.get();
+        let info = pid_core::fleet::vehicle_info(&ride, fleet.as_deref())?;
+        let source = fleet.as_ref().map(|f| format!("Data: seznam-autobusu.cz, stav k {}", pid_core::fleet::date_cs(f.downloaded())));
+        Some(view! {
+            <p>{info.detail_label()}</p>
+            {info.site_url.map(|u| view! { <p><a href=u target="_blank" rel="noopener">"Vůz na seznam-autobusu.cz ↗"</a></p> })}
+            {source.map(|s| view! { <p class="muted small">{s}</p> })}
+        })
     }
 }
 

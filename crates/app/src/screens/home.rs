@@ -143,6 +143,13 @@ fn Running(ride: Ride) -> impl IntoView {
                         }
                     } />
             </label>
+            <p class="muted small">{
+                let id = ride.id.clone();
+                move || {
+                    let fleet = state.fleet.get();
+                    state.ride(&id).and_then(|r| pid_core::fleet::vehicle_info(&r, fleet.as_deref())).map(|i| i.short_label())
+                }
+            }</p>
             <label class="vehicle">"SPZ"
                 <input type="text" autocapitalize="characters" placeholder="např. 1AB 2345"
                     prop:value={

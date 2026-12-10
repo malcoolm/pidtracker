@@ -3,6 +3,7 @@
 use leptos::prelude::*;
 use std::collections::HashMap;
 
+use pid_core::fleet::with_fleet_types;
 use pid_core::stats::{Period, PeriodKind, PersonStats, StatsQuery, compute, compute_combined, km_label, rides_word};
 
 use crate::state::AppState;
@@ -58,10 +59,13 @@ pub fn Stats() -> impl IntoView {
         // „Oba“ = jeden souhrnný blok, ostatní volby jedna osoba; příznak jde i do klíče <For>.
         distances.with(|dist| {
             let km = |r: &pid_core::ride::Ride| dist.get(&r.id).copied();
+            // Typ vozu z vozového parku tam, kde u jízdy chybí (#18).
+            let fleet = state.fleet.get();
+            let rides = state.rides.with(|rs| with_fleet_types(rs, fleet.as_deref()));
             if who.get() == Who::Both {
-                vec![(true, state.rides.with(|rs| compute_combined(rs, &q, &km)))]
+                vec![(true, compute_combined(&rides, &q, &km))]
             } else {
-                state.rides.with(|rs| compute(rs, &q, &km)).into_iter().map(|p| (false, p)).collect::<Vec<_>>()
+                compute(&rides, &q, &km).into_iter().map(|p| (false, p)).collect::<Vec<_>>()
             }
         })
     });
@@ -151,14 +155,19 @@ fn PersonCard(stats: PersonStats, #[prop(optional)] title: Option<String>) -> im
                 </ol>
             </Show>
             <CountList title="Dopravci" items=stats.by_operator.clone() />
+            <CountList title="Typy vozů" items=stats.by_vehicle_type.clone() />
             <CountList
                 title="Nejčastější vozy"
                 items=stats
                     .by_vehicle
                     .iter()
-                    .map(|v| match &v.plate {
-                        Some(p) => (format!("{} · {p}", v.vehicle), v.rides),
-                        None => (v.vehicle.clone(), v.rides),
+                    .map(|v| {
+                        let label = std::iter::once(v.vehicle.clone())
+                            .chain(v.plate.clone())
+                            .chain(v.vehicle_type.clone())
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        (label, v.rides)
                     })
                     .collect()
             />

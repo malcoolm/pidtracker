@@ -93,6 +93,29 @@ pub struct VehicleInfo {
     pub site_url: Option<String>,
 }
 
+impl VehicleInfo {
+    /// „Škoda 15T3 (2014)“ pro kartu jízdy.
+    pub fn short_label(&self) -> String {
+        match self.year {
+            Some(y) => format!("{} ({y})", self.vehicle_type),
+            None => self.vehicle_type.clone(),
+        }
+    }
+
+    /// „Typ: Škoda 15T3 · výroba 2014“ pro detail jízdy.
+    pub fn detail_label(&self) -> String {
+        match self.year {
+            Some(y) => format!("Typ: {} · výroba {y}", self.vehicle_type),
+            None => format!("Typ: {}", self.vehicle_type),
+        }
+    }
+}
+
+/// `2026-12-10` → `10. 12. 2026`; jiný tvar vrátí beze změny.
+pub fn date_cs(iso: &str) -> String {
+    chrono::NaiveDate::parse_from_str(iso, "%Y-%m-%d").map_or_else(|_| iso.to_string(), |d| d.format("%-d. %-m. %Y").to_string())
+}
+
 /// Typ (uložený u jízdy, jinak z vozového parku), rok a odkaz (jen z vozového parku).
 pub fn vehicle_info(ride: &Ride, fleet: Option<&Fleet>) -> Option<VehicleInfo> {
     if ride.vehicle.trim().is_empty() {
@@ -233,6 +256,18 @@ mod tests {
         );
         let types: Vec<&str> = out.iter().map(|r| r.vehicle_type.as_str()).collect();
         assert_eq!(types, ["Škoda 15T3", "X", ""]);
+    }
+
+    #[test]
+    fn labels_for_display() {
+        let i = |y| VehicleInfo { vehicle_type: "Škoda 15T3".into(), year: y, site_url: None };
+        assert_eq!(i(Some(2014)).short_label(), "Škoda 15T3 (2014)");
+        assert_eq!(i(None).short_label(), "Škoda 15T3");
+        assert_eq!(i(Some(2014)).detail_label(), "Typ: Škoda 15T3 · výroba 2014");
+        assert_eq!(i(None).detail_label(), "Typ: Škoda 15T3");
+        assert_eq!(date_cs("2026-12-10"), "10. 12. 2026");
+        assert_eq!(date_cs("2026-01-05"), "5. 1. 2026");
+        assert_eq!(date_cs("nesmysl"), "nesmysl");
     }
 
     #[test]

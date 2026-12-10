@@ -107,6 +107,10 @@ pub fn Settings() -> impl IntoView {
                     TtState::Loading => "načítám…".into(),
                     TtState::Missing(_) => "není k dispozici".into(),
                 }}</dd>
+                {move || state.fleet.get().map(|f| view! {
+                    <dt>"Data o vozech"</dt>
+                    <dd>{format!("seznam-autobusu.cz, stav k {}", pid_core::fleet::date_cs(f.downloaded()))}</dd>
+                })}
             </dl>
             <button class="secondary" on:click=check_updates>"Zkontrolovat aktualizace"</button>
             {move || update_msg.get().map(|m| view! { <p class="muted">{m}</p> })}

@@ -6,7 +6,7 @@ use pid_core::ride::{Equipment, Ride, RideStatus, RouteKind, on_vehicle_changed,
 use pid_core::time::TZ;
 use pid_core::timetable::query::DepartureSource;
 
-use crate::components::{RouteBadge, ride_color};
+use crate::components::{RouteBadge, VehicleTypeInfo, ride_color};
 use crate::state::{AppState, Screen};
 use crate::stop_input::StopInput;
 use crate::util::{duration_label, local, now_fixed};
@@ -215,6 +215,7 @@ pub fn Edit(id: String) -> impl IntoView {
                     on:input=move |ev| vehicle.set(event_target_value(&ev)) />
             </label>
             {equipment.map(|t| view! { <p class="muted small">"Výbava: " {t}</p> })}
+            <VehicleTypeInfo ride=ride.clone() />
             <label>"SPZ"
                 <input type="text" autocapitalize="characters" placeholder="např. 1AB 2345" prop:value=move || plate.get()
                     on:input=move |ev| plate.set(event_target_value(&ev)) />
@@ -269,6 +270,7 @@ fn ReadOnly(ride: Ride) -> impl IntoView {
                 {ride.alight_time.as_ref().map(|t| format!(", {}", fmt(t)))}</p>
             {ride.duration_minutes().filter(|m| *m >= 0).map(|m| view! { <p>"Doba: " {duration_label(m)}</p> })}
             {(!ride.vehicle.is_empty()).then(|| view! { <p>"Vůz: " {ride.vehicle.clone()}</p> })}
+            <VehicleTypeInfo ride=ride.clone() />
             {equipment_text(&ride.equipment).map(|t| view! { <p>"Výbava: " {t}</p> })}
             {(!ride.license_plate.is_empty()).then(|| view! { <p>"SPZ: " {ride.license_plate.clone()}</p> })}
             {(!ride.operator.is_empty()).then(|| view! { <p>"Dopravce: " {ride.operator.clone()}</p> })}
