@@ -211,6 +211,7 @@ pub fn from_row(headers: &[String], row: &[String]) -> Result<Ride, RowError> {
         license_plate: c.get("license_plate").to_string(),
         note: c.get("note").to_string(),
         equipment: c.get("equipment").to_string(),
+        vehicle_type: String::new(),
     })
 }
 

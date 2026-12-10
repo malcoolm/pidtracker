@@ -131,6 +131,9 @@ pub struct Ride {
     /// Výbava vozu z realtime feedu jako [`Equipment::to_tokens`]; prázdná = neznámá (#17).
     #[serde(default)]
     pub equipment: String,
+    /// Typ vozu ze seznam-autobusu.cz (#18); prázdný = neznámý.
+    #[serde(default)]
+    pub vehicle_type: String,
 }
 
 impl Ride {
@@ -290,6 +293,7 @@ pub(crate) mod tests {
             license_plate: String::new(),
             note: String::new(),
             equipment: String::new(),
+            vehicle_type: String::new(),
         }
     }
 
