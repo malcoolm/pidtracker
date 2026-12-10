@@ -1,5 +1,6 @@
 pub mod parse;
 pub mod data;
+pub mod webdriver;
 
 use std::path::Path;
 
@@ -32,6 +33,137 @@ pub fn bundle(root: &Path, dist: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Pauza mezi načtením dvou stránek webu (podmínka provozovatele: nezatížit server; nesnižovat pod 20 s).
+pub const PAGE_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+/// Jak dlouho platí stažená stránka v cache.
+pub const CACHE_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 86_400);
+/// Jak dlouho čekat, než Safari dokončí ochrannou stránku Websupport.
+pub const CHALLENGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+const CACHE_DIR: &str = ".vozovy-park-cache";
+
+pub fn cache_is_fresh(modified: std::time::SystemTime, now: std::time::SystemTime) -> bool {
+    now.duration_since(modified).map_or(true, |age| age <= CACHE_MAX_AGE)
+}
+
+fn page_url(site_id: u32, page: u32) -> String {
+    format!("https://seznam-autobusu.cz/seznam?prov=1&iddopravce={site_id}&page={page}")
+}
+
+/// Stahuje pomalu přes Safari; `None` = Safari zatím nespuštěné (vše z cache).
+struct Downloader {
+    safari: Option<webdriver::Safari>,
+    last: Option<std::time::Instant>,
+}
+
+impl Downloader {
+    fn fetch(&mut self, url: &str) -> Result<String> {
+        if let Some(last) = self.last {
+            let wait = PAGE_DELAY.saturating_sub(last.elapsed());
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
+        }
+        if self.safari.is_none() {
+            self.safari = Some(webdriver::Safari::start()?);
+        }
+        let safari = self.safari.as_ref().expect("právě spuštěno");
+        safari.get(url)?;
+        self.last = Some(std::time::Instant::now());
+        let deadline = std::time::Instant::now() + CHALLENGE_TIMEOUT;
+        loop {
+            let html = safari.source()?;
+            if !parse::is_challenge(&html) {
+                return Ok(html);
+            }
+            if std::time::Instant::now() > deadline {
+                anyhow::bail!("ochranná stránka webu se nedokončila do {} s: {url}", CHALLENGE_TIMEOUT.as_secs());
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    }
+}
+
+/// `cargo xtask vozovy-park`: stáhne přehledy vozů dopravců z převodní tabulky a zapíše CSV.
+pub fn run(root: &Path, fresh: bool) -> Result<()> {
+    let mut operators = data::read_operators(&std::fs::read_to_string(root.join(OPERATORS_CSV))?)?;
+    // Ladění: PIDT_FLEET_ONLY=1102 stáhne jen jednoho dopravce a CSV nezapíše.
+    let only: Option<u32> = std::env::var("PIDT_FLEET_ONLY").ok().and_then(|v| v.parse().ok());
+    if let Some(id) = only {
+        operators.retain(|o| o.site_id == id);
+    }
+    let cache = root.join(CACHE_DIR);
+    std::fs::create_dir_all(&cache)?;
+    let mut dl = Downloader { safari: None, last: None };
+    let mut pages = Vec::new();
+    for op in &operators {
+        let mut op_pages = Vec::new();
+        for n in 1.. {
+            let file = cache.join(format!("{}-{n}.html", op.site_id));
+            let cached = !fresh
+                && std::fs::metadata(&file)
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|m| cache_is_fresh(m, std::time::SystemTime::now()));
+            let html = if cached {
+                std::fs::read_to_string(&file)?
+            } else {
+                println!("stahuji {} – strana {n}", op.gtfs_name);
+                let html = dl.fetch(&page_url(op.site_id, n))?;
+                std::fs::write(&file, &html)?;
+                html
+            };
+            let page = parse::parse_page(&html, n);
+            let has_next = page.has_next;
+            op_pages.push(page);
+            if !has_next {
+                break;
+            }
+        }
+        pages.push((op.clone(), op_pages));
+    }
+    drop(dl);
+
+    let rows = data::build_rows(&pages);
+    println!("\nvozy podle dopravců:");
+    for op in &operators {
+        let n = rows.iter().filter(|r| r.operator == op.gtfs_name).count();
+        println!("  {n:>5}  {}{}", op.gtfs_name, if n == 0 { "  ⚠ žádné vozy" } else { "" });
+    }
+    report_missing_operators(root, &operators);
+    if only.is_some() {
+        println!("\nPIDT_FLEET_ONLY: CSV se nezapisuje ({} vozů).", rows.len());
+        return Ok(());
+    }
+    let csv_path = root.join(FLEET_CSV);
+    let previous = std::fs::read_to_string(&csv_path).ok();
+    data::check_not_worse(&rows, previous.as_deref())?;
+    std::fs::write(&csv_path, data::write_csv(&rows))?;
+    let today = chrono::Utc::now().with_timezone(&pid_core::time::TZ).format("%Y-%m-%d").to_string();
+    std::fs::write(root.join(FLEET_META), format!("{{\n  \"stazeno\": \"{today}\"\n}}\n"))?;
+    println!("\nzapsáno {} ({} vozů, stav k {today})", FLEET_CSV, rows.len());
+    Ok(())
+}
+
+/// Dopravci z aktuálního GTFS v `.gtfs/`, kteří v převodní tabulce chybí (jen výpis).
+fn report_missing_operators(root: &Path, operators: &[data::OperatorRow]) {
+    let Ok(text) = std::fs::read_to_string(root.join(".gtfs/route_sub_agencies.txt")) else { return };
+    let mut rdr = csv::Reader::from_reader(text.trim_start_matches('\u{feff}').as_bytes());
+    let Ok(headers) = rdr.headers().cloned() else { return };
+    let Some(col) = headers.iter().position(|h| h == "sub_agency_name") else { return };
+    let mut missing: Vec<String> = rdr
+        .records()
+        .filter_map(|r| r.ok()?.get(col).map(str::to_string))
+        .filter(|n| !operators.iter().any(|o| &o.gtfs_name == n))
+        .collect();
+    missing.sort();
+    missing.dedup();
+    if !missing.is_empty() {
+        println!("\ndopravci z GTFS bez řádku v {OPERATORS_CSV} (vlaky a přívoz jsou vynechané záměrně):");
+        for n in missing {
+            println!("  {n}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,5 +187,20 @@ mod tests {
         assert_eq!(f.vehicles[0].number, "9301");
         assert_eq!(f.vehicles[0].year, Some(2014));
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn cache_is_fresh_for_seven_days() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let day = Duration::from_secs(86_400);
+        assert!(cache_is_fresh(now - day * 6, now));
+        assert!(!cache_is_fresh(now - day * 8, now));
+        assert!(cache_is_fresh(now + day, now)); // hodiny v budoucnu = čerstvé
     }
 }

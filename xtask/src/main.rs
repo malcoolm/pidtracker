@@ -32,6 +32,13 @@ enum Cmd {
         #[arg(long)]
         no_data: bool,
     },
+    /// Stáhne vozový park dopravců PID ze seznam-autobusu.cz přes Safari (jen macOS, ~1 h)
+    /// do data/vozovy-park.csv.
+    VozovyPark {
+        /// Ignorovat stažené stránky v cache a stáhnout vše znovu.
+        #[arg(long)]
+        fresh: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -45,6 +52,7 @@ fn main() -> Result<()> {
             };
             dist(&public_url, data)
         }
+        Cmd::VozovyPark { fresh } => fleet::run(&root(), fresh),
     }
 }
 
