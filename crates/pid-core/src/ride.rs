@@ -233,14 +233,19 @@ pub fn on_vehicle_changed_keep_plate(ride: &mut Ride, all: &[Ride], fleet: Optio
 
 /// Nové číslo vozu u jízdy (#18). SPZ se bere jako ruční (nepřepisuje se), když ji uživatel
 /// zadal v téže úpravě (`plate_typed`), nebo když jízda dosud žádný vůz neměla: pak SPZ
-/// nemůže patřit jinému vozu. Dopravce jízdy musí být už aktuální (podle něj se hledá vůz).
+/// nemůže patřit jinému vozu; totéž platí pro neprázdný typ. Dopravce jízdy musí být už aktuální (podle něj se hledá vůz).
 pub fn change_vehicle(ride: &mut Ride, vehicle: &str, plate_typed: bool, all: &[Ride], fleet: Option<&Fleet>) {
     let had_vehicle = !ride.vehicle.trim().is_empty();
+    // Jízda dosud bez vozu: zadaný typ nemůže patřit jinému vozu, je ruční (#38).
+    let typed_type = (!had_vehicle).then(|| ride.vehicle_type.trim().to_string()).filter(|t| !t.is_empty());
     ride.vehicle = vehicle.trim().to_string();
     if plate_typed || !had_vehicle {
         on_vehicle_changed_keep_plate(ride, all, fleet);
     } else {
         on_vehicle_changed(ride, all, fleet);
+    }
+    if let Some(t) = typed_type {
+        ride.vehicle_type = t;
     }
 }
 
@@ -739,6 +744,22 @@ mod typed_type_tests {
         r.vehicle_type = "Ruční".into();
         fill_from_feed(&mut r, Some(&fleet()), &[]);
         assert_eq!((r.vehicle_type.as_str(), r.license_plate.as_str()), ("Ruční", "1AB 1111"));
+    }
+
+    #[test]
+    fn typed_type_kept_when_first_vehicle_added_by_hand() {
+        let mut r = ride("DPP", "", "");
+        r.vehicle_type = "Tatra T3".into();
+        change_vehicle(&mut r, "1234", false, &[], Some(&fleet()));
+        assert_eq!(r.vehicle_type, "Tatra T3");
+    }
+
+    #[test]
+    fn type_of_previous_vehicle_is_replaced() {
+        let mut r = ride("DPP", "9999", "");
+        r.vehicle_type = "Starý typ".into();
+        change_vehicle(&mut r, "8775", false, &[], Some(&fleet()));
+        assert_eq!(r.vehicle_type, "SOR NB 12");
     }
 
     #[test]
