@@ -35,7 +35,7 @@ Dokumentace:
 | `crates/pid-core` | Čistá logika s testy: formát a dotazy jízdního řádu, vyhledávání spojení (RAPTOR), GTFS-Realtime (zpoždění, poloha vozů, mimořádnosti), model jízdy, řádky tabulky, slučování synchronizace, statistiky |
 | `crates/gtfs-prep` | CLI/knihovna: PID GTFS → kompaktní `timetable-<verze>.pidt` (~1,3 MB, formát PIDT3 s pěšími přestupy) + `manifest.json` |
 | `crates/app` | Leptos (CSR) PWA kompilovaná do WebAssembly; service worker `public/sw.js` |
-| `xtask` | `cargo xtask dist` – sestaví složku `dist/` pro GitHub Pages |
+| `xtask` | `cargo xtask dist` – sestaví složku `dist/` pro GitHub Pages; `cargo xtask vozovy-park` – stáhne vozový park (viz Data) |
 
 ## Prerekvizity
 
@@ -94,5 +94,15 @@ ručně: `gh workflow run release.yml -f tag=v0.5.0`.
 - Jízdy: Google tabulka uživatele, list `rides` (jeden řádek = jedna jízda, smazané mají
   `deleted = TRUE`) a `people` (e-mail, přezdívka).
 - Číslo vozu: veřejný GTFS-Realtime feed poloh vozidel PID (`pid_core::realtime`), jen tramvaje/autobusy/trolejbusy.
+- Typ vozu, rok výroby a SPZ: [seznam-autobusu.cz](https://seznam-autobusu.cz) se souhlasem
+  provozovatele (#18). Podmínky: **uvést zdroj**, stahovat **jako uživatel** (přes prohlížeč),
+  **nezatížit server**. Data jsou v repu: `data/vozovy-park.csv` (+ `vozovy-park.meta.json`
+  s datem stažení), převodní tabulka dopravce z GTFS → `iddopravce` webu v
+  `data/vozovy-park-dopravci.csv` (nového dopravce PID doplnit ručně). Build z nich
+  vyrobí `dist/data/vozovy-park.json`.
+  - Obnova zhruba jednou měsíčně, na Macu: `cargo xtask vozovy-park` (~1 h, Safari, stránka
+    za 30 s; přerušený běh naváže z `.vozovy-park-cache/`, `--fresh` stáhne vše znovu), pak
+    commit obou souborů. Jednou je potřeba zapnout v Safari *Vývojář → Povolit vzdálenou
+    automatizaci*. Pauzu mezi stránkami nezkracovat a ochranu webu neobcházet.
 - Budoucí přechod na Golemio API: implementovat trait
   `pid_core::timetable::query::DepartureSource`.
