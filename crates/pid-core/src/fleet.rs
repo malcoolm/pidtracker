@@ -116,6 +116,17 @@ pub fn date_cs(iso: &str) -> String {
     chrono::NaiveDate::parse_from_str(iso, "%Y-%m-%d").map_or_else(|_| iso.to_string(), |d| d.format("%-d. %-m. %Y").to_string())
 }
 
+/// Řádek pod číslem vozu u probíhající jízdy (#27): „Škoda 15T3 (2014) · ♿❄🔌“.
+/// Bez typu jen ikony, bez výbavy jen typ, bez obojího `None`.
+pub fn running_label(info: Option<&VehicleInfo>, equipment: &str) -> Option<String> {
+    let parts: Vec<String> = [info.map(VehicleInfo::short_label), Some(crate::ride::Equipment::from_tokens(equipment).icons())]
+        .into_iter()
+        .flatten()
+        .filter(|p| !p.is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
 /// Typ (uložený u jízdy, jinak z vozového parku), rok a odkaz (jen z vozového parku).
 pub fn vehicle_info(ride: &Ride, fleet: Option<&Fleet>) -> Option<VehicleInfo> {
     if ride.vehicle.trim().is_empty() {
@@ -153,6 +164,15 @@ pub fn with_fleet_types(rides: &[Ride], fleet: Option<&Fleet>) -> Vec<Ride> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn running_label_joins_type_and_icons() {
+        let info = VehicleInfo { vehicle_type: "Škoda 15T3".into(), year: Some(2014), site_url: None };
+        assert_eq!(running_label(Some(&info), "wheelchair,ac,usb").as_deref(), Some("Škoda 15T3 (2014) · ♿❄🔌"));
+        assert_eq!(running_label(None, "wheelchair,no-ac").as_deref(), Some("♿"));
+        assert_eq!(running_label(Some(&info), "").as_deref(), Some("Škoda 15T3 (2014)"));
+        assert_eq!(running_label(None, "no-ac"), None);
+    }
     use super::*;
     use crate::ride::tests::sample_ride;
 

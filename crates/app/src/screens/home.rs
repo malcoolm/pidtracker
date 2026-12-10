@@ -146,7 +146,11 @@ fn Running(ride: Ride) -> impl IntoView {
                 let id = ride.id.clone();
                 move || {
                     let fleet = state.fleet.get();
-                    state.ride(&id).and_then(|r| pid_core::fleet::vehicle_info(&r, fleet.as_deref())).map(|i| i.short_label())
+                    // Typ a ikony výbavy (#18, #27); obnoví se po uložení výbavy z feedu.
+                    state.ride(&id).and_then(|r| {
+                        let info = pid_core::fleet::vehicle_info(&r, fleet.as_deref());
+                        pid_core::fleet::running_label(info.as_ref(), &r.equipment)
+                    })
                 }
             }</p>
             <label class="vehicle">"SPZ"
