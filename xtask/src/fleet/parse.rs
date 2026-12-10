@@ -24,6 +24,11 @@ pub struct FleetPage {
     pub has_next: bool,
 }
 
+/// Stránka je opravdu přehled vozů (nadpis „…: vozový park“), ne chybová nebo jiná stránka.
+pub fn is_fleet_page(page: &FleetPage) -> bool {
+    !page.heading_operator.is_empty()
+}
+
 /// Ochranná stránka hostingu (Websupport), na kterou se jen čeká, než ji prohlížeč dokončí.
 pub fn is_challenge(html: &str) -> bool {
     html.contains("Protected by Websupport") || html.contains("Checking your browser")
@@ -56,7 +61,7 @@ pub fn parse_page(html: &str, page: u32) -> FleetPage {
         .select(&sel("h1"))
         .next()
         .map(text)
-        .map(|h| h.trim_end_matches(": vozový park").trim().to_string())
+        .and_then(|h| h.strip_suffix(": vozový park").map(|n| n.trim().to_string()))
         .unwrap_or_default();
 
     let (s_type, s_year, s_plate, s_num_bold, s_num, s_op) = (
@@ -101,10 +106,12 @@ pub fn parse_page(html: &str, page: u32) -> FleetPage {
     }
     let vehicles = order.into_iter().filter_map(|id| acc.remove(&id)).filter(|v| !v.number.is_empty()).collect();
 
-    let next = format!("page={}&", page + 1);
-    let has_next = doc
-        .select(&sel("a[href]"))
-        .any(|a| a.value().attr("href").is_some_and(|h| h.contains("/seznam?") && h.contains(&next)));
+    let next = format!("page={}", page + 1);
+    let has_next = doc.select(&sel("a[href]")).any(|a| {
+        a.value().attr("href").is_some_and(|h| {
+            h.split_once("/seznam?").is_some_and(|(_, q)| q.split('&').any(|kv| kv == next))
+        })
+    });
 
     FleetPage { heading_operator, vehicles, has_next }
 }
@@ -155,6 +162,19 @@ mod tests {
         assert!(p.has_next);
         assert_eq!(p.vehicles.len(), 100);
         assert!(p.vehicles.iter().any(|v| v.number == "88"));
+    }
+
+    #[test]
+    fn next_page_link_with_page_last_in_query() {
+        let html = |href: &str| format!("<html><h1>X: vozový park</h1><a href=\"{href}\">2</a></html>");
+        assert!(parse_page(&html("/seznam?iddopravce=1&amp;prov=1&amp;page=2"), 1).has_next);
+        assert!(!parse_page(&html("/seznam?iddopravce=1&amp;page=21"), 1).has_next);
+    }
+
+    #[test]
+    fn junk_page_is_not_valid() {
+        assert!(!is_fleet_page(&parse_page("<html><body>Nelze otevřít stránku</body></html>", 1)));
+        assert!(is_fleet_page(&parse_page(KOKORIN, 1)));
     }
 
     #[test]

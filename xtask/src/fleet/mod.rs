@@ -40,6 +40,15 @@ pub const CACHE_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 
 /// Jak dlouho čekat, než Safari dokončí ochrannou stránku Websupport.
 pub const CHALLENGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 const CACHE_DIR: &str = ".vozovy-park-cache";
+/// Nejvíc stránek na dopravce (DPP má ~30); víc = chyba webu, ne důvod stahovat dál.
+pub const MAX_PAGES: u32 = 60;
+
+pub fn check_page_limit(page: u32) -> Result<()> {
+    if page > MAX_PAGES {
+        anyhow::bail!("víc než {MAX_PAGES} stránek u jednoho dopravce – stahování zastaveno");
+    }
+    Ok(())
+}
 
 pub fn cache_is_fresh(modified: std::time::SystemTime, now: std::time::SystemTime) -> bool {
     now.duration_since(modified).map_or(true, |age| age <= CACHE_MAX_AGE)
@@ -98,6 +107,7 @@ pub fn run(root: &Path, fresh: bool) -> Result<()> {
     for op in &operators {
         let mut op_pages = Vec::new();
         for n in 1.. {
+            check_page_limit(n)?;
             let file = cache.join(format!("{}-{n}.html", op.site_id));
             let cached = !fresh
                 && std::fs::metadata(&file)
@@ -108,10 +118,17 @@ pub fn run(root: &Path, fresh: bool) -> Result<()> {
             } else {
                 println!("stahuji {} – strana {n}", op.gtfs_name);
                 let html = dl.fetch(&page_url(op.site_id, n))?;
+                // Do cache jen skutečný přehled vozů; jiná stránka (chyba, ochrana) je chyba běhu.
+                if !parse::is_fleet_page(&parse::parse_page(&html, n)) {
+                    anyhow::bail!("stránka není přehled vozů: {}", page_url(op.site_id, n));
+                }
                 std::fs::write(&file, &html)?;
                 html
             };
             let page = parse::parse_page(&html, n);
+            if !parse::is_fleet_page(&page) {
+                anyhow::bail!("stránka v cache není přehled vozů, smaž {}", file.display());
+            }
             let has_next = page.has_next;
             op_pages.push(page);
             if !has_next {
@@ -202,5 +219,11 @@ mod cache_tests {
         assert!(cache_is_fresh(now - day * 6, now));
         assert!(!cache_is_fresh(now - day * 8, now));
         assert!(cache_is_fresh(now + day, now)); // hodiny v budoucnu = čerstvé
+    }
+
+    #[test]
+    fn page_limit() {
+        assert!(check_page_limit(MAX_PAGES).is_ok());
+        assert!(check_page_limit(MAX_PAGES + 1).is_err());
     }
 }

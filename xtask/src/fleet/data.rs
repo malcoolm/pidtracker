@@ -76,18 +76,24 @@ pub fn build_rows(pages: &[(OperatorRow, Vec<FleetPage>)]) -> Vec<FleetRow> {
 /// Chyba, pokud dopravce, který měl v předchozím CSV vozy, má teď žádné
 /// (změna webu nebo neprošlé ověření by jinak přepsaly dobrá data).
 pub fn check_not_worse(rows: &[FleetRow], previous: Option<&str>) -> Result<()> {
+    if rows.is_empty() {
+        bail!("žádné vozy, CSV se nepřepisuje");
+    }
     let Some(prev) = previous else { return Ok(()) };
     let mut before: BTreeMap<String, usize> = BTreeMap::new();
     for r in read_csv(prev)? {
         *before.entry(r.operator).or_default() += 1;
     }
+    // Pokles pod polovinu = nejspíš neúplné stažení (chybějící stránky), ne skutečný úbytek vozů.
     let lost: Vec<String> = before
         .into_iter()
-        .filter(|(op, n)| *n > 0 && !rows.iter().any(|r| &r.operator == op))
-        .map(|(op, n)| format!("{op} (dřív {n} vozů)"))
+        .filter_map(|(op, n)| {
+            let now = rows.iter().filter(|r| r.operator == op).count();
+            (now * 2 < n).then(|| format!("{op} ({n} → {now} vozů)"))
+        })
         .collect();
     if !lost.is_empty() {
-        bail!("dopravci bez vozů, CSV se nepřepisuje: {}", lost.join(", "));
+        bail!("dopravci s výrazně méně vozy než minule, CSV se nepřepisuje: {}", lost.join(", "));
     }
     Ok(())
 }
@@ -203,9 +209,28 @@ mod tests {
     #[test]
     fn refuses_to_write_when_operator_empty() {
         let prev = "dopravce,cislo,typ,rok,spz\nABOUT ME s.r.o.,1904,SOR CN 12,2019,\nABOUT ME s.r.o.,1905,SOR CN 12,2019,\n";
-        let err = check_not_worse(&[], Some(prev)).unwrap_err().to_string();
+        let err = check_not_worse(&rows("DPP", 5), Some(prev)).unwrap_err().to_string();
         assert!(err.contains("ABOUT ME s.r.o."), "{err}");
-        assert!(check_not_worse(&[], None).is_ok());
+    }
+
+    fn rows(op: &str, n: usize) -> Vec<FleetRow> {
+        (0..n)
+            .map(|i| FleetRow { operator: op.into(), number: i.to_string(), vehicle_type: "T".into(), year: None, plate: String::new() })
+            .collect()
+    }
+
+    #[test]
+    fn refuses_empty_result_even_without_previous() {
+        assert!(check_not_worse(&[], None).is_err());
+        assert!(check_not_worse(&rows("A", 1), None).is_ok());
+    }
+
+    #[test]
+    fn refuses_large_drop_for_operator() {
+        let prev = write_csv(&rows("DPP", 10));
+        let err = check_not_worse(&rows("DPP", 4), Some(&prev)).unwrap_err().to_string();
+        assert!(err.contains("DPP"), "{err}");
+        assert!(check_not_worse(&rows("DPP", 6), Some(&prev)).is_ok());
     }
 
     #[test]
