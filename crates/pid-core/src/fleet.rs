@@ -130,7 +130,9 @@ pub fn running_label(info: Option<&VehicleInfo>, equipment: &str) -> Option<Stri
 /// Typ (uložený u jízdy, jinak z vozového parku), rok a odkaz (jen z vozového parku).
 pub fn vehicle_info(ride: &Ride, fleet: Option<&Fleet>) -> Option<VehicleInfo> {
     if ride.vehicle.trim().is_empty() {
-        return None;
+        // Ručně zadaný typ i bez čísla vozu (#38).
+        let stored = ride.vehicle_type.trim();
+        return (!stored.is_empty()).then(|| VehicleInfo { vehicle_type: stored.to_string(), year: None, site_url: None });
     }
     let found = fleet.and_then(|f| f.find(&ride.operator, &ride.vehicle));
     let stored = ride.vehicle_type.trim();
@@ -164,6 +166,17 @@ pub fn with_fleet_types(rides: &[Ride], fleet: Option<&Fleet>) -> Vec<Ride> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn vehicle_info_shows_stored_type_without_number() {
+        let mut r = crate::ride::tests::sample_ride();
+        r.vehicle = String::new();
+        r.vehicle_type = "Tatra T3".into();
+        let info = vehicle_info(&r, None).expect("typ bez čísla");
+        assert_eq!((info.vehicle_type.as_str(), info.site_url), ("Tatra T3", None));
+        r.vehicle_type = String::new();
+        assert!(vehicle_info(&r, None).is_none());
+    }
 
     #[test]
     fn running_label_joins_type_and_icons() {
@@ -261,7 +274,9 @@ mod tests {
         );
         let i = vehicle_info(&ride(DPP, "4001", "Tatra T3"), Some(&f)).unwrap();
         assert_eq!((i.vehicle_type.as_str(), i.year, i.site_url), ("Tatra T3", None, None));
-        assert!(vehicle_info(&ride(DPP, "", "Tatra T3"), Some(&f)).is_none());
+        // Bez čísla vozu jen ručně zadaný typ, bez roku a odkazu (#38).
+        let i = vehicle_info(&ride(DPP, "", "Tatra T3"), Some(&f)).unwrap();
+        assert_eq!((i.vehicle_type.as_str(), i.year, i.site_url), ("Tatra T3", None, None));
         assert!(vehicle_info(&ride(DPP, "9301", ""), None).is_none());
         let i = vehicle_info(&ride(DPP, "9301", "Tatra T3"), None).unwrap();
         assert_eq!(i.vehicle_type, "Tatra T3");

@@ -198,6 +198,26 @@ pub fn fill_vehicle_details(ride: &mut Ride, fleet: Option<&Fleet>, all: &[Ride]
         .unwrap_or_default();
 }
 
+/// Doplnění z feedu u probíhající jízdy: SPZ i typ, které už jízda má (ručně zadané), zůstanou.
+pub fn fill_from_feed(ride: &mut Ride, fleet: Option<&Fleet>, all: &[Ride]) {
+    let typed = ride.vehicle_type.trim().to_string();
+    fill_vehicle_details(ride, fleet, all, true);
+    if !typed.is_empty() {
+        ride.vehicle_type = typed;
+    }
+}
+
+/// Ruční typ vozu z úpravy jízdy (#38). Uloží se, jen když uživatel předvyplněnou hodnotu
+/// změnil; prázdný = typ podle vozového parku. Volat až po změně vozu nebo dopravce.
+pub fn apply_typed_type(ride: &mut Ride, prefill: &str, input: &str) -> bool {
+    let input = input.trim();
+    if input == prefill.trim() {
+        return false;
+    }
+    ride.vehicle_type = input.to_string();
+    true
+}
+
 /// Po změně čísla vozu: výbava, typ a SPZ podle nového vozu, jinak prázdné
 /// (původní patřily jinému vozu).
 pub fn on_vehicle_changed(ride: &mut Ride, all: &[Ride], fleet: Option<&Fleet>) {
@@ -664,5 +684,67 @@ mod change_vehicle_tests {
         let mut r = ride("ARRIVA CITY a.s.", "9999", "");
         change_vehicle(&mut r, "8775", false, &[], Some(&fleet()));
         assert_eq!(r.vehicle_type, "Iveco Crossway");
+    }
+}
+
+#[cfg(test)]
+mod typed_type_tests {
+    use super::tests::sample_ride;
+    use super::*;
+    use crate::fleet::{Fleet, FleetFile, FleetOperator, FleetVehicle};
+
+    fn fleet() -> Fleet {
+        Fleet::new(FleetFile {
+            downloaded: "2026-12-10".into(),
+            operators: vec![FleetOperator { gtfs_name: "DPP".into(), site_id: 106 }],
+            vehicles: vec![FleetVehicle { operator: 0, number: "8775".into(), vehicle_type: "SOR NB 12".into(), year: None, plate: "1AB 1111".into() }],
+        })
+    }
+
+    fn ride(operator: &str, vehicle: &str, plate: &str) -> Ride {
+        let mut r = sample_ride();
+        r.operator = operator.into();
+        r.vehicle = vehicle.into();
+        r.license_plate = plate.into();
+        r
+    }
+
+    #[test]
+    fn untouched_prefill_is_not_stored() {
+        let mut r = ride("DPP", "8775", "");
+        assert!(!apply_typed_type(&mut r, "SOR NB 12", " SOR NB 12 "));
+        assert_eq!(r.vehicle_type, "");
+    }
+
+    #[test]
+    fn typed_type_survives_vehicle_change_in_same_edit() {
+        let mut r = ride("DPP", "9999", "");
+        change_vehicle(&mut r, "8775", false, &[], Some(&fleet()));
+        assert!(apply_typed_type(&mut r, "", "Škoda 15T"));
+        assert_eq!(r.vehicle_type, "Škoda 15T");
+    }
+
+    #[test]
+    fn cleared_type_falls_back_to_fleet() {
+        let mut r = ride("DPP", "8775", "");
+        r.vehicle_type = "Ruční".into();
+        assert!(apply_typed_type(&mut r, "Ruční", ""));
+        assert_eq!(r.vehicle_type, "");
+        assert_eq!(crate::fleet::vehicle_info(&r, Some(&fleet())).unwrap().vehicle_type, "SOR NB 12");
+    }
+
+    #[test]
+    fn feed_fill_keeps_manual_type() {
+        let mut r = ride("DPP", "8775", "");
+        r.vehicle_type = "Ruční".into();
+        fill_from_feed(&mut r, Some(&fleet()), &[]);
+        assert_eq!((r.vehicle_type.as_str(), r.license_plate.as_str()), ("Ruční", "1AB 1111"));
+    }
+
+    #[test]
+    fn feed_fill_sets_empty_type() {
+        let mut r = ride("DPP", "8775", "");
+        fill_from_feed(&mut r, Some(&fleet()), &[]);
+        assert_eq!(r.vehicle_type, "SOR NB 12");
     }
 }
