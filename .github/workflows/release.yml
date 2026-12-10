@@ -12,29 +12,73 @@ on:
         description: "Tag, např. v0.5.0"
         required: true
 
-permissions:
-  contents: write
+# Oprávnění po jobech (#37).
+permissions: {}
 
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  # Brána (#32): release jen po čistých kontrolách nad kódem tagu. Tagy starší než brána
+  # (bez deny.toml) kontroly přeskočí – jejich kód už byl vydaný.
+  checks:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - name: Starší tag bez brány?
+        id: gate
+        run: |
+          if [ -f deny.toml ]; then echo "run=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::$TAG je starší než brána (#32), kontroly přeskočeny"; echo "run=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Rust (verze z rust-toolchain.toml)
+        if: steps.gate.outputs.run == 'true'
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.gate.outputs.run == 'true'
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        if: steps.gate.outputs.run == 'true'
+        with:
+          tool: cargo-deny
+      - name: Clippy (workspace)
+        if: steps.gate.outputs.run == 'true'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy (app, wasm32)
+        if: steps.gate.outputs.run == 'true'
+        run: cargo clippy -p app --target wasm32-unknown-unknown --locked -- -D warnings
+      - name: cargo deny
+        if: steps.gate.outputs.run == 'true'
+        run: cargo deny check
+      - name: Tests
+        if: steps.gate.outputs.run == 'true'
+        run: cargo test --workspace --exclude app --locked
+
+  release:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
       PIDTRACKER_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.TAG }}
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
+      # Starší tagy nemají rust-toolchain.toml: pak výchozí stable z runneru.
+      - name: Rust
+        run: |
+          if [ -f rust-toolchain.toml ]; then rustup toolchain install
+          else rustup target add wasm32-unknown-unknown; fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: trunk
       # Bez --locked: starší verze neměly Cargo.lock vždy aktuální.
