@@ -1,0 +1,32 @@
+name: Audit závislostí
+
+# Denní kontrola zranitelností (#34): nové hlášení RustSec se objeví jako issue „k probrání“
+# dřív, než zablokuje pondělní nasazení dat (#32).
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust (verze z rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-deny
+      - name: cargo deny check advisories
+        run: cargo deny --format json check advisories 2> deny.json || true
+      - name: Test skriptu
+        run: .github/scripts/test-audit-issue.sh
+      - name: Issue k probrání
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/audit-issue.sh deny.json
