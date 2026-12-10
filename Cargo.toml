@@ -7,6 +7,17 @@ version = "0.12.0"
 edition = "2024"
 license = "MIT"
 
+# Společná pravidla (#33): žádný unsafe, unwrap ani zapomenuté nedodělky.
+# `.expect("…")` se zprávou je povolené; testy smějí unwrap (clippy.toml).
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -10,6 +10,9 @@
 //! hodnot, ukázky nebo rozdělení hodnot), stáří poloh a několik celých entit.
 //! Pole neznámá ze specifikace GTFS-RT se ukážou jako `#<tag>` (např. rozšíření).
 
+// Ruční měřicí nástroj, ne aplikace: pád na neočekávaných datech je v pořádku (#33).
+#![allow(clippy::unwrap_used)]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Debug)]

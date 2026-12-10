@@ -152,7 +152,7 @@ fn local_date(r: &Ride) -> NaiveDate {
 
 fn days_in_month(year: i32, month: u32) -> u32 {
     let next = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
-    (NaiveDate::from_ymd_opt(next.0, next.1, 1).unwrap() - Duration::days(1)).day()
+    (NaiveDate::from_ymd_opt(next.0, next.1, 1).expect("1. den měsíce existuje vždy") - Duration::days(1)).day()
 }
 
 fn series(period: Period, dates: &[NaiveDate]) -> Vec<(String, u32)> {

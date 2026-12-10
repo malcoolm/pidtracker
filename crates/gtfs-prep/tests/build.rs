@@ -1,3 +1,6 @@
+// Integrační test: pád na neočekávaných datech je chyba testu, unwrap je v pořádku (#33).
+#![allow(clippy::unwrap_used)]
+
 use std::path::PathBuf;
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};

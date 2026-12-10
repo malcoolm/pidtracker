@@ -8,7 +8,7 @@ pub const TZ: Tz = chrono_tz::Europe::Prague;
 /// GTFS čas se počítá od „poledne − 12 h“ servisního dne (správně i v den změny času).
 pub fn gtfs_instant(service_date: NaiveDate, secs: u32) -> DateTime<Tz> {
     let noon = TZ
-        .from_local_datetime(&service_date.and_hms_opt(12, 0, 0).unwrap())
+        .from_local_datetime(&service_date.and_hms_opt(12, 0, 0).expect("12:00:00 je platný čas"))
         .single()
         .expect("poledne je vždy jednoznačné");
     noon - Duration::hours(12) + Duration::seconds(secs as i64)

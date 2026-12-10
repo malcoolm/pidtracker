@@ -11,6 +11,9 @@
 //! jestli feed uvádí `current_stop_sequence`, a vzdálenosti. U vozů bez `seq` daleko od trasy
 //! navíc ukáže, ve které fázi spoje jsou (před odjezdem z výchozí, na cestě, po příjezdu).
 
+// Ruční měřicí nástroj, ne aplikace: pád na neočekávaných datech je v pořádku (#33).
+#![allow(clippy::unwrap_used)]
+
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{Duration, NaiveDate};

@@ -377,7 +377,7 @@ fn dominates(a: &Journey, b: &Journey) -> bool {
 fn drop_dominated(out: &mut Vec<Journey>) {
     let keep: Vec<bool> = out.iter().map(|b| !out.iter().any(|a| dominates(a, b))).collect();
     let mut keep = keep.into_iter();
-    out.retain(|_| keep.next().unwrap());
+    out.retain(|_| keep.next().expect("keep má stejnou délku jako out"));
 }
 
 /// Předfiltr pro servisní dny D−1, D, D+1 (počítá se jednou na `plan`):

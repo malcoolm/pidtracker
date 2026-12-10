@@ -232,7 +232,7 @@ pub fn build_timetable(gtfs_dir: &Path, generated_at: DateTime<Utc>) -> Result<T
             if field(&rec, weekday_cols[wd]) == "1" {
                 set_day(&mut services[svc as usize], date, true);
             }
-            date = date.succ_opt().unwrap();
+            date = date.succ_opt().expect("datum v rozsahu feedu má následníka");
         }
     }
     let mut csv = Csv::open(gtfs_dir, "calendar_dates.txt")?;
@@ -336,7 +336,7 @@ pub fn build_timetable(gtfs_dir: &Path, generated_at: DateTime<Utc>) -> Result<T
     let mut trip_ids: Vec<_> = per_trip.keys().cloned().collect();
     trip_ids.sort();
     for trip_id in trip_ids {
-        let mut st = per_trip.remove(&trip_id).unwrap();
+        let mut st = per_trip.remove(&trip_id).expect("klíč pochází z per_trip");
         if st.len() < 2 {
             continue;
         }

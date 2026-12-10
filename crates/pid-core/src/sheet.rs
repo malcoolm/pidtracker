@@ -60,7 +60,7 @@ pub fn column_letter(mut n: usize) -> String {
         n = (n - 1) / 26;
     }
     out.reverse();
-    String::from_utf8(out).unwrap()
+    String::from_utf8(out).expect("jen písmena A–Z")
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]

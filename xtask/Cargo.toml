@@ -17,3 +17,6 @@ csv = "1"
 ctrlc = "3"
 ureq = { version = "3", default-features = false, features = ["json"] }
 serde.workspace = true
+
+[lints]
+workspace = true
