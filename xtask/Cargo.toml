@@ -12,3 +12,4 @@ serde_json.workspace = true
 clap = { version = "4", features = ["derive"] }
 gtfs-prep = { path = "../crates/gtfs-prep" }
 pid-core = { path = "../crates/pid-core" }
+scraper = "0.29"
