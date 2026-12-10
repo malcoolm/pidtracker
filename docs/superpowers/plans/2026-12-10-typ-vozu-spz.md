@@ -375,7 +375,7 @@ Texty (přesně):
 - Create: `data/vozovy-park.csv`, `data/vozovy-park.meta.json` (výstup příkazu)
 - Modify: `README.md` (sekce o datech: jak a jak často obnovit vozový park a podmínky provozovatele: uvést zdroj, stahovat jako uživatel, nezatěžovat server)
 
-- [ ] **Step 1:** `cargo xtask vozovy-park` (≈ 1 h, Safari v popředí nevadí). Souhrn: 33 dopravců s >0 vozy. Kontrola CSV: obsahuje řádek `"Dopravní podnik hl. m. Prahy, akciová společnost",9301,Škoda 15T3,2014,`.
+- [ ] **Step 1:** `cargo xtask vozovy-park` (≈ 1 h, Safari v popředí nevadí). Souhrn: všech 34 dopravců z tabulky má >0 vozů. Kontrola CSV: obsahuje řádek `"Dopravní podnik hl. m. Prahy, akciová společnost",9301,Škoda 15T3,2014,`.
 - [ ] **Step 2:** `MSYS_NO_PATHCONV=1 cargo xtask dist --public-url / --no-data` a pak ověřit `dist/data/vozovy-park.json` (počet vozů v řádu tisíců, velikost vypsaná).
 - [ ] **Step 3: Ruční ověření v prohlížeči / na iPhonu** (`docs/testing-iphone.md`): jízda s vozem DPP 9301 (ručně zadané číslo) ukáže `Škoda 15T3 (2014)`, odkaz vede na detail vozu, ve statistikách jsou „Typy vozů“, v nastavení „Data o vozech“. Ručně zadaná SPZ se po změně čísla v téže úpravě nepřepíše. Stará verze aplikace (předchozí build, zapisuje jen sloupce A:AC) jízdu s vyplněným `vehicle_type` nepoškodí. Ověřit stejně jako u `equipment` v #17.
 - [ ] **Step 4: Commit** – `git add data/vozovy-park.csv data/vozovy-park.meta.json README.md && git commit -m "feat(data): fleet data from seznam-autobusu.cz (closes #18)"`
