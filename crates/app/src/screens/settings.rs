@@ -118,6 +118,11 @@ pub fn Settings() -> impl IntoView {
                     <dt>"Data o vozech"</dt>
                     <dd>{format!("seznam-autobusu.cz, stav k {}", pid_core::fleet::date_cs(f.downloaded()))}</dd>
                 })}
+                // Uvedení zdrojů podle licencí (#35, docs/licence.md).
+                <dt>"Zdroje dat"</dt>
+                <dd>"Jízdní řády: PID (ROPID), CC BY 4.0, upraveno pro aplikaci. Polohy vozů a mimořádnosti: Golemio (Operátor ICT) a PID."</dd>
+                <dt>"Písma"</dt>
+                <dd>"Fira Sans (SIL OFL 1.1), Vánoční hory podle Mountains of Christmas (Apache 2.0)"</dd>
             </dl>
             <button class="secondary" on:click=check_updates>"Zkontrolovat aktualizace"</button>
             {move || update_msg.get().map(|m| view! { <p class="muted">{m}</p> })}

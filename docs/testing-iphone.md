@@ -428,3 +428,8 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 - [ ] Vymazat typ, uložit → zobrazí se typ z vozového parku, pokud ho vůz má.
 - [ ] Jízda bez čísla vozu s ručně zadaným typem → na kartě „vůz Tatra T3“.
 - [ ] Úvodní obrazovka s probíhající jízdou pole „Typ vozu“ nemá.
+
+## Kontrolní bod AB – zdroje dat a licence (#35)
+
+- [ ] Nastavení → O aplikaci: řádek „Zdroje dat“ (PID / ROPID CC BY 4.0, Golemio) a „Písma“
+      (Fira Sans OFL, Vánoční hory Apache 2.0); „Data o vozech“ dál se stavem k datu.
