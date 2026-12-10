@@ -50,6 +50,29 @@ pub fn check_page_limit(page: u32) -> Result<()> {
     Ok(())
 }
 
+/// Ctrl+C: stahování skončí chybou, takže `Drop` u Safari ukončí session i safaridriver.
+static INTERRUPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn check_interrupted(stop: &std::sync::atomic::AtomicBool) -> Result<()> {
+    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+        anyhow::bail!("přerušeno (Ctrl+C); stažené stránky zůstávají v cache");
+    }
+    Ok(())
+}
+
+/// Spánek po sekundách, který skončí chybou při Ctrl+C.
+pub fn sleep_interruptible(d: std::time::Duration, stop: &std::sync::atomic::AtomicBool) -> Result<()> {
+    let end = std::time::Instant::now() + d;
+    loop {
+        check_interrupted(stop)?;
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(std::time::Duration::from_secs(1)));
+    }
+}
+
 pub fn cache_is_fresh(modified: std::time::SystemTime, now: std::time::SystemTime) -> bool {
     now.duration_since(modified).map_or(true, |age| age <= CACHE_MAX_AGE)
 }
@@ -67,15 +90,13 @@ struct Downloader {
 impl Downloader {
     fn fetch(&mut self, url: &str) -> Result<String> {
         if let Some(last) = self.last {
-            let wait = PAGE_DELAY.saturating_sub(last.elapsed());
-            if !wait.is_zero() {
-                std::thread::sleep(wait);
-            }
+            sleep_interruptible(PAGE_DELAY.saturating_sub(last.elapsed()), &INTERRUPTED)?;
         }
         if self.safari.is_none() {
             self.safari = Some(webdriver::Safari::start()?);
         }
         let safari = self.safari.as_ref().expect("právě spuštěno");
+        check_interrupted(&INTERRUPTED)?;
         safari.get(url)?;
         self.last = Some(std::time::Instant::now());
         let deadline = std::time::Instant::now() + CHALLENGE_TIMEOUT;
@@ -87,7 +108,7 @@ impl Downloader {
             if std::time::Instant::now() > deadline {
                 anyhow::bail!("ochranná stránka webu se nedokončila do {} s: {url}", CHALLENGE_TIMEOUT.as_secs());
             }
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            sleep_interruptible(std::time::Duration::from_secs(2), &INTERRUPTED)?;
         }
     }
 }
@@ -102,6 +123,8 @@ pub fn run(root: &Path, fresh: bool) -> Result<()> {
     }
     let cache = root.join(CACHE_DIR);
     std::fs::create_dir_all(&cache)?;
+    ctrlc::set_handler(|| INTERRUPTED.store(true, std::sync::atomic::Ordering::Relaxed))
+        .context("nastavení obsluhy Ctrl+C")?;
     let mut dl = Downloader { safari: None, last: None };
     let mut pages = Vec::new();
     for op in &operators {
@@ -225,5 +248,21 @@ mod cache_tests {
     fn page_limit() {
         assert!(check_page_limit(MAX_PAGES).is_ok());
         assert!(check_page_limit(MAX_PAGES + 1).is_err());
+    }
+}
+
+#[cfg(test)]
+mod interrupt_tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn sleep_stops_when_interrupted() {
+        let stop = AtomicBool::new(true);
+        let t = Instant::now();
+        assert!(sleep_interruptible(Duration::from_secs(30), &stop).is_err());
+        assert!(t.elapsed() < Duration::from_secs(2));
+        assert!(sleep_interruptible(Duration::from_millis(10), &AtomicBool::new(false)).is_ok());
     }
 }
