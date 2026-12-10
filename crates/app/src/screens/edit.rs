@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeZone};
 use leptos::prelude::*;
-use pid_core::ride::{Equipment, Ride, RideStatus, RouteKind, on_vehicle_changed, on_vehicle_changed_keep_plate};
+use pid_core::ride::{Equipment, Ride, RideStatus, RouteKind, change_vehicle, fill_vehicle_details};
 use pid_core::time::TZ;
 use pid_core::timetable::query::DepartureSource;
 
@@ -140,21 +140,20 @@ pub fn Edit(id: String) -> impl IntoView {
         r.board_time = bt;
         let new_vehicle = vehicle.get_untracked().trim().to_string();
         let new_plate = plate.get_untracked().trim().to_string();
+        let new_operator = operator.get_untracked().trim().to_string();
         let vehicle_changed = new_vehicle != r.vehicle;
+        let operator_changed = new_operator != r.operator;
         let plate_touched = new_plate != r.license_plate;
-        r.vehicle = new_vehicle;
         r.license_plate = new_plate;
-        // Jiný vůz → SPZ podle nového vozu, pokud ji uživatel v téže úpravě sám nepřepsal;
-        // výbava z feedu patřila původnímu vozu, takže se převezme vždy (#17).
+        // Dopravce dřív než vůz: podle něj se vůz hledá ve vozovém parku (#18).
+        r.operator = new_operator;
+        let fleet = state.fleet.get_untracked();
+        // Jiný vůz → výbava, typ a SPZ podle nového vozu; ruční SPZ zůstane (#17, #18).
         if vehicle_changed {
-            let fleet = state.fleet.get_untracked();
-            if plate_touched {
-                state.rides.with_untracked(|all| on_vehicle_changed_keep_plate(&mut r, all, fleet.as_deref()));
-            } else {
-                state.rides.with_untracked(|all| on_vehicle_changed(&mut r, all, fleet.as_deref()));
-            }
+            state.rides.with_untracked(|all| change_vehicle(&mut r, &new_vehicle, plate_touched, all, fleet.as_deref()));
+        } else if operator_changed {
+            state.rides.with_untracked(|all| fill_vehicle_details(&mut r, fleet.as_deref(), all, true));
         }
-        r.operator = operator.get_untracked().trim().to_string();
         r.note = note.get_untracked().trim().to_string();
         r.alight_time = at;
         if at.is_some() {

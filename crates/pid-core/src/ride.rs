@@ -211,6 +211,19 @@ pub fn on_vehicle_changed_keep_plate(ride: &mut Ride, all: &[Ride], fleet: Optio
     fill_vehicle_details(ride, fleet, all, true);
 }
 
+/// Nové číslo vozu u jízdy (#18). SPZ se bere jako ruční (nepřepisuje se), když ji uživatel
+/// zadal v téže úpravě (`plate_typed`), nebo když jízda dosud žádný vůz neměla: pak SPZ
+/// nemůže patřit jinému vozu. Dopravce jízdy musí být už aktuální (podle něj se hledá vůz).
+pub fn change_vehicle(ride: &mut Ride, vehicle: &str, plate_typed: bool, all: &[Ride], fleet: Option<&Fleet>) {
+    let had_vehicle = !ride.vehicle.trim().is_empty();
+    ride.vehicle = vehicle.trim().to_string();
+    if plate_typed || !had_vehicle {
+        on_vehicle_changed_keep_plate(ride, all, fleet);
+    } else {
+        on_vehicle_changed(ride, all, fleet);
+    }
+}
+
 /// Výbava (#17) podle jiných jízd nového vozu, jinak prázdná.
 fn take_known_equipment(ride: &mut Ride, all: &[Ride]) {
     ride.equipment = all
@@ -594,5 +607,62 @@ mod fleet_fill_tests {
         let mut r = ride("a", "8775", "OLD 0000", "Škoda 15T3");
         on_vehicle_changed(&mut r, &[], Some(&fleet()));
         assert_eq!((r.vehicle_type.as_str(), r.license_plate.as_str()), ("SOR NB 12", "1AB 1111"));
+    }
+}
+
+#[cfg(test)]
+mod change_vehicle_tests {
+    use super::tests::sample_ride;
+    use super::*;
+    use crate::fleet::{Fleet, FleetFile, FleetOperator, FleetVehicle};
+
+    fn fleet() -> Fleet {
+        Fleet::new(FleetFile {
+            downloaded: "2026-12-10".into(),
+            operators: vec![
+                FleetOperator { gtfs_name: "DPP".into(), site_id: 106 },
+                FleetOperator { gtfs_name: "ARRIVA CITY a.s.".into(), site_id: 89 },
+            ],
+            vehicles: vec![
+                FleetVehicle { operator: 0, number: "8775".into(), vehicle_type: "SOR NB 12".into(), year: None, plate: "1AB 1111".into() },
+                FleetVehicle { operator: 1, number: "8775".into(), vehicle_type: "Iveco Crossway".into(), year: None, plate: "2BC 2222".into() },
+            ],
+        })
+    }
+
+    fn ride(operator: &str, vehicle: &str, plate: &str) -> Ride {
+        let mut r = sample_ride();
+        r.operator = operator.into();
+        r.vehicle = vehicle.into();
+        r.license_plate = plate.into();
+        r
+    }
+
+    #[test]
+    fn plate_entered_before_first_vehicle_is_kept() {
+        let mut r = ride("DPP", "", "4XY 0004");
+        change_vehicle(&mut r, "8775", false, &[], Some(&fleet()));
+        assert_eq!((r.vehicle.as_str(), r.vehicle_type.as_str(), r.license_plate.as_str()), ("8775", "SOR NB 12", "4XY 0004"));
+    }
+
+    #[test]
+    fn plate_of_previous_vehicle_is_replaced() {
+        let mut r = ride("DPP", "9999", "OLD 0000");
+        change_vehicle(&mut r, " 8775 ", false, &[], Some(&fleet()));
+        assert_eq!((r.vehicle.as_str(), r.license_plate.as_str()), ("8775", "1AB 1111"));
+    }
+
+    #[test]
+    fn plate_typed_in_same_edit_is_kept() {
+        let mut r = ride("DPP", "9999", "4XY 0004");
+        change_vehicle(&mut r, "8775", true, &[], Some(&fleet()));
+        assert_eq!(r.license_plate, "4XY 0004");
+    }
+
+    #[test]
+    fn lookup_uses_current_operator() {
+        let mut r = ride("ARRIVA CITY a.s.", "9999", "");
+        change_vehicle(&mut r, "8775", false, &[], Some(&fleet()));
+        assert_eq!(r.vehicle_type, "Iveco Crossway");
     }
 }

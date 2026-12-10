@@ -7,7 +7,7 @@ use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use pid_core::realtime::{Delays, NEXT_STOPS, eta_text, next_stops, place_now};
-use pid_core::ride::{Ride, on_vehicle_changed};
+use pid_core::ride::{Ride, change_vehicle};
 use pid_core::timetable::query::{DelayKind, time_display};
 
 use crate::components::{DataBanner, RouteBadge, ride_color};
@@ -134,9 +134,8 @@ fn Running(ride: Ride) -> impl IntoView {
                                 if vehicle == r.vehicle {
                                     return;
                                 }
-                                r.vehicle = vehicle;
                                 let fleet = state.fleet.get_untracked();
-                                state.rides.with_untracked(|all| on_vehicle_changed(&mut r, all, fleet.as_deref()));
+                                state.rides.with_untracked(|all| change_vehicle(&mut r, &vehicle, false, all, fleet.as_deref()));
                                 r.updated_at = now_fixed();
                                 state.save_ride(r);
                             }
