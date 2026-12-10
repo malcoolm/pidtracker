@@ -55,6 +55,8 @@ Pak se na nástěnce přesune do **Připraveno**.
   pole **Sprint** (iterace).
 - Na začátku sprintu: správce produktu určí **prioritu** (Vysoká / Střední / Nízká), vývojáři
   řeknou, co se reálně vejde. Vybrané story dostanou iteraci a stav **Ve sprintu**.
+- Na začátku sprintu se zkontroluje nová stabilní verze Rustu; zvedá se v `rust-toolchain.toml`
+  samostatným commitem (`build: Rust 1.x.y`) po úspěšném `cargo xtask check`.
 - Story s termínem (sezónní vzhled, změna jízdních řádů) se plánují podle termínu, ne jen
   podle priority.
 - **Cíl sprintu**: jedna věta v README nástěnky (iterace popis nemají) („Vánoční vzhled od 1. adventu, stanoviště

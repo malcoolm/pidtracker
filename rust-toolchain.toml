@@ -1,0 +1,6 @@
+# Zafixovaná verze Rustu pro lokální build i CI (#36). Zvedá se ručně samostatným commitem
+# (připomínka na začátku sprintu v docs/proces.md).
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]
