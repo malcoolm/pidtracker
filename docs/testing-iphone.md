@@ -400,3 +400,31 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 - [ ] Metro, vlak a vozy bez evidenčního čísla na webu (KAD BUS, Klatovy, MHD Kolín) typ nemají,
       žádné prázdné údaje.
 - [ ] Po synchronizaci má tabulka Google sloupec AD `vehicle_type`.
+
+## Kontrolní bod Y – přepínač sezónního vzhledu (#25)
+
+- [ ] Nastavení: sekce „Vzhled“ se zaškrtnutým „Sezónní vzhled (Vánoce, Halloween)“.
+- [ ] Odškrtnout (v sezóně) → hned bez obnovení základní vzhled PID: červené barvy, běžné písmo,
+      barva systémové lišty, žádný sníh, ilustrace ani vinětky. Ikona na ploše zůstává.
+- [ ] Zavřít a znovu otevřít aplikaci → pořád základní vzhled; přepínač odškrtnutý.
+- [ ] Přepnout jinam a vrátit se do aplikace → sezónní vzhled se sám nevrátí.
+- [ ] Znovu zaškrtnout → sezónní vzhled se hned vrátí.
+
+## Kontrolní bod Z – výbava během jízdy (#27)
+
+- [ ] Jízda se spojem autobusu nebo tramvaje s polohou vozu → na úvodní obrazovce pod „Číslo vozu“
+      např. „Škoda 15T3 (2014) · ♿❄🔌“ (ikony se doplní po načtení polohy, bez obnovení).
+- [ ] Vůz bez typu ve vozovém parku: jen ikony; bez výbavy jen typ.
+- [ ] Ručně zadané číslo vozu, kterým jsem už jel → ukáže se výbava z dřívější jízdy.
+
+## Kontrolní bod AA – ruční typ vozu (#38)
+
+- [ ] Úprava jízdy v historii: pole „Typ vozu“ hned za „Číslo vozu“, předvyplněné typem, který
+      se u jízdy zobrazuje (např. „Škoda 15T3“).
+- [ ] Přepsat typ (např. „Škoda 15T3 R.PLF“), uložit → nový typ na kartě, v detailu
+      a ve statistikách „Typy vozů“.
+- [ ] V téže úpravě změnit číslo vozu i typ → zůstane ručně zadaný typ.
+- [ ] Změnit jen číslo vozu (typ nechat) → typ podle nového vozu.
+- [ ] Vymazat typ, uložit → zobrazí se typ z vozového parku, pokud ho vůz má.
+- [ ] Jízda bez čísla vozu s ručně zadaným typem → na kartě „vůz Tatra T3“.
+- [ ] Úvodní obrazovka s probíhající jízdou pole „Typ vozu“ nemá.
