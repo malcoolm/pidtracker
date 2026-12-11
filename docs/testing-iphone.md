@@ -433,3 +433,15 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 
 - [ ] Nastavení → O aplikaci: řádek „Zdroje dat“ (PID / ROPID CC BY 4.0, Golemio) a „Písma“
       (Fira Sans OFL, Vánoční hory Apache 2.0); „Data o vozech“ dál se stavem k datu.
+
+## Kontrolní bod AC – správný vůz u stejných čísel a drobnosti (#40)
+
+- [ ] Jízda DPP autobusem **3031** (ručně: Úprava jízdy → Číslo vozu 3031, dopravce DPP): typ je
+      SOR NS 12 electric (2025), ne Karosa. Obdobně **109** = SOR TNS 18 (2022), ne Ringhoffer.
+- [ ] Úprava jízdy otevřená hned po spuštění aplikace (než se načte vozový park): pole „Typ vozu“
+      se po chvíli samo předvyplní.
+- [ ] V Úpravě jízdy přepište „Typ vozu“: řádek „Typ: …“ pod polem ukazuje nově psaný typ (bez roku).
+- [ ] Číslo vozu jen z mezer → karta jízdy i detail se chovají jako bez čísla (žádné „vůz  ·“).
+- [ ] Po aktualizaci aplikaci zavřete, zapněte režim Letadlo a otevřete: u jízd s číslem vozu jsou
+      typy vidět (vozový park je přednačtený).
+- [ ] Statistiky → „Nejčastější vozy“: stejné číslo u dvou dopravců jsou dva řádky, každý se svým typem.

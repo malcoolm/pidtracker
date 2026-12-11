@@ -118,9 +118,10 @@ pub fn RideRow(ride: Ride) -> impl IntoView {
         let ride = ride.clone();
         move || {
             // Bez čísla vozu jen ručně zadaný typ (#38).
-            (!ride.vehicle.is_empty() || !ride.vehicle_type.trim().is_empty()).then(|| {
+            let number = ride.vehicle.trim();
+            (!number.is_empty() || !ride.vehicle_type.trim().is_empty()).then(|| {
                 let fleet = state.fleet.get();
-                let mut parts: Vec<String> = (!ride.vehicle.is_empty()).then(|| ride.vehicle.clone()).into_iter().collect();
+                let mut parts: Vec<String> = (!number.is_empty()).then(|| number.to_string()).into_iter().collect();
                 if !ride.license_plate.trim().is_empty() {
                     parts.push(ride.license_plate.trim().to_string());
                 }
@@ -158,11 +159,20 @@ pub fn RideRow(ride: Ride) -> impl IntoView {
 
 /// Typ vozu, odkaz na jeho stránku a zdroj dat (#18); nic, když typ neznáme.
 #[component]
-pub fn VehicleTypeInfo(ride: Ride) -> impl IntoView {
+pub fn VehicleTypeInfo(ride: Ride, #[prop(optional)] typed: Option<Signal<String>>) -> impl IntoView {
     let state = expect_context::<AppState>();
     move || {
         let fleet = state.fleet.get();
-        let info = pid_core::fleet::vehicle_info(&ride, fleet.as_deref())?;
+        let mut info = pid_core::fleet::vehicle_info(&ride, fleet.as_deref());
+        // V úpravě jízdy ukázat psaný typ; rok patří jen k typu z vozového parku (#40).
+        if let Some(t) = typed.map(|t| t.get().trim().to_string()).filter(|t| !t.is_empty()) {
+            info = Some(match info {
+                Some(i) if i.vehicle_type == t => i,
+                Some(i) => pid_core::fleet::VehicleInfo { vehicle_type: t, year: None, site_url: i.site_url },
+                None => pid_core::fleet::VehicleInfo { vehicle_type: t, year: None, site_url: None },
+            });
+        }
+        let info = info?;
         let source = fleet.as_ref().map(|f| format!("Data: seznam-autobusu.cz, stav k {}", pid_core::fleet::date_cs(f.downloaded())));
         Some(view! {
             <p>{info.detail_label()}</p>

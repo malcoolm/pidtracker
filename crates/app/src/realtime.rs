@@ -12,7 +12,7 @@ use crate::util::now_fixed;
 /// Offline nebo bez shody nic nemění (číslo jde vždy zadat ručně).
 pub async fn fill_vehicle(state: AppState, ride_id: String) {
     let Some(ride) = state.ride(&ride_id) else { return };
-    if !ride.vehicle.is_empty() || ride.trip_id.is_empty() {
+    if !ride.vehicle.trim().is_empty() || ride.trip_id.is_empty() {
         return;
     }
     // Čerstvá sdílená poloha (#14) ušetří stažení ~500 kB feedu.
@@ -43,7 +43,7 @@ pub async fn fill_vehicle(state: AppState, ride_id: String) {
     let fleet = crate::fleet_loader::ready(state).await;
     // Mezitím mohl uživatel číslo zadat ručně – to má přednost.
     let Some(mut current) = state.ride(&ride_id) else { return };
-    if current.vehicle.is_empty() {
+    if current.vehicle.trim().is_empty() {
         current.vehicle = vehicle;
         // Výbava patří k vozu z feedu (#17).
         current.equipment = fix.equipment.to_tokens();

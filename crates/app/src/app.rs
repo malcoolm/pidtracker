@@ -35,7 +35,8 @@ pub fn App() -> impl IntoView {
     // Přepínač v Nastavení (#25) se projeví hned.
     let season = RwSignal::new(apply_season(state.seasonal_look.get_untracked()));
     provide_context(SeasonCtx(season));
-    Effect::new(move |_| season.set(apply_season(state.seasonal_look.get())));
+    // Jen při změně přepínače: počáteční hodnotu už nastavil řádek výše (#40).
+    Effect::watch(move || state.seasonal_look.get(), move |on, _, _| season.set(apply_season(*on)), false);
     crate::interop::on_visible(move || {
         season.set(apply_season(state.seasonal_look.get_untracked()));
         state.foreground.update(|n| *n += 1);

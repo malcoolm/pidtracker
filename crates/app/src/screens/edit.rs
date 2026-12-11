@@ -45,10 +45,25 @@ pub fn Edit(id: String) -> impl IntoView {
     let vehicle = RwSignal::new(ride.vehicle.clone());
     let plate = RwSignal::new(ride.license_plate.clone());
     // Typ vozu (#38): předvyplněný zobrazovaným typem; uloží se jen změněný.
-    let type_prefill = pid_core::fleet::vehicle_info(&ride, state.fleet.get_untracked().as_deref())
+    // Vozový park se mohl načíst až po otevření úpravy: předvyplnit znovu, dokud uživatel nepsal (#40).
+    let initial_type = pid_core::fleet::vehicle_info(&ride, state.fleet.get_untracked().as_deref())
         .map(|i| i.vehicle_type)
         .unwrap_or_default();
-    let vtype = RwSignal::new(type_prefill.clone());
+    let type_prefill = RwSignal::new(initial_type.clone());
+    let vtype = RwSignal::new(initial_type);
+    let type_touched = RwSignal::new(false);
+    {
+        let ride = ride.clone();
+        Effect::new(move |_| {
+            let fleet = state.fleet.get();
+            if type_touched.get_untracked() {
+                return;
+            }
+            let prefill = pid_core::fleet::vehicle_info(&ride, fleet.as_deref()).map(|i| i.vehicle_type).unwrap_or_default();
+            type_prefill.set(prefill.clone());
+            vtype.set(prefill);
+        });
+    }
     let note = RwSignal::new(ride.note.clone());
     let operator = RwSignal::new(ride.operator.clone());
     let equipment = equipment_text(&ride.equipment);
@@ -159,7 +174,7 @@ pub fn Edit(id: String) -> impl IntoView {
         } else if operator_changed {
             state.rides.with_untracked(|all| fill_vehicle_details(&mut r, fleet.as_deref(), all, true));
         }
-        apply_typed_type(&mut r, &type_prefill, &vtype.get_untracked());
+        apply_typed_type(&mut r, &type_prefill.get_untracked(), &vtype.get_untracked());
         r.note = note.get_untracked().trim().to_string();
         r.alight_time = at;
         if at.is_some() {
@@ -221,10 +236,13 @@ pub fn Edit(id: String) -> impl IntoView {
             </label>
             <label>"Typ vozu"
                 <input type="text" placeholder="např. Škoda 15T" prop:value=move || vtype.get()
-                    on:input=move |ev| vtype.set(event_target_value(&ev)) />
+                    on:input=move |ev| {
+                        type_touched.set(true);
+                        vtype.set(event_target_value(&ev));
+                    } />
             </label>
             {equipment.map(|t| view! { <p class="muted small">"Výbava: " {t}</p> })}
-            <VehicleTypeInfo ride=ride.clone() />
+            <VehicleTypeInfo ride=ride.clone() typed=vtype.into() />
             <label>"SPZ"
                 <input type="text" autocapitalize="characters" placeholder="např. 1AB 2345" prop:value=move || plate.get()
                     on:input=move |ev| plate.set(event_target_value(&ev)) />
@@ -278,7 +296,7 @@ fn ReadOnly(ride: Ride) -> impl IntoView {
             <p>"Výstup: " <strong>{ride.alight_stop_name.clone().unwrap_or_else(|| "—".into())}</strong>
                 {ride.alight_time.as_ref().map(|t| format!(", {}", fmt(t)))}</p>
             {ride.duration_minutes().filter(|m| *m >= 0).map(|m| view! { <p>"Doba: " {duration_label(m)}</p> })}
-            {(!ride.vehicle.is_empty()).then(|| view! { <p>"Vůz: " {ride.vehicle.clone()}</p> })}
+            {(!ride.vehicle.trim().is_empty()).then(|| view! { <p>"Vůz: " {ride.vehicle.trim().to_string()}</p> })}
             <VehicleTypeInfo ride=ride.clone() />
             {equipment_text(&ride.equipment).map(|t| view! { <p>"Výbava: " {t}</p> })}
             {(!ride.license_plate.is_empty()).then(|| view! { <p>"SPZ: " {ride.license_plate.clone()}</p> })}
