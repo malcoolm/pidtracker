@@ -34,6 +34,9 @@ pub struct FleetVehicle {
     /// Kód stavu ze seznam-autobusu.cz ([`STATE_IN_SERVICE`] = provozní); prázdný u starších dat.
     #[serde(default)]
     pub state: String,
+    /// ID vozu na seznam-autobusu.cz (`/vuz/{id}`, #48); chybí u starších dat.
+    #[serde(default)]
+    pub car_id: Option<u32>,
 }
 
 /// Kód stavu „provozní“.
@@ -111,9 +114,17 @@ impl Fleet {
     }
 }
 
-/// Stránka vozu na seznam-autobusu.cz (jediný nalezený vůz web přesměruje na jeho detail).
-pub fn site_url(site_id: u32, number: &str) -> String {
-    format!("https://seznam-autobusu.cz/seznam?prov=1&iddopravce={site_id}&ciselnaRada={}", number.trim())
+/// Stránka vozu na seznam-autobusu.cz: podle ID vozu (#48), u starších dat bez ID podle
+/// dopravce a čísla (jediný nalezený vůz web přesměruje na jeho detail).
+pub fn vehicle_url(operator: &FleetOperator, vehicle: &FleetVehicle) -> String {
+    match vehicle.car_id {
+        Some(id) => format!("https://seznam-autobusu.cz/vuz/{id}"),
+        None => format!(
+            "https://seznam-autobusu.cz/seznam?prov=1&iddopravce={}&ciselnaRada={}",
+            operator.site_id,
+            vehicle.number.trim()
+        ),
+    }
 }
 
 /// Co o voze jízdy víme pro zobrazení.
@@ -177,7 +188,7 @@ pub fn vehicle_info(ride: &Ride, fleet: Option<&Fleet>) -> Option<VehicleInfo> {
     Some(VehicleInfo {
         vehicle_type,
         year: found.as_ref().filter(|_| same_vehicle).and_then(|f| f.vehicle.year),
-        site_url: found.as_ref().map(|f| site_url(f.operator.site_id, &f.vehicle.number)),
+        site_url: found.as_ref().map(|f| vehicle_url(f.operator, f.vehicle)),
     })
 }
 
@@ -235,6 +246,7 @@ mod tests {
             year: Some(y),
             plate: p.into(),
             state: String::new(),
+            car_id: None,
         };
         FleetFile {
             downloaded: "2026-12-10".into(),
@@ -279,7 +291,7 @@ mod tests {
         let v = f.find("ČSAD Benešov s.r.o.", "7488").unwrap();
         assert_eq!(v.operator.gtfs_name, COMETT);
         assert_eq!(
-            site_url(v.operator.site_id, &v.vehicle.number),
+            vehicle_url(v.operator, v.vehicle),
             "https://seznam-autobusu.cz/seznam?prov=1&iddopravce=261&ciselnaRada=7488"
         );
     }
@@ -346,7 +358,7 @@ mod tests {
     }
 
     fn veh(number: &str, vehicle_type: &str, year: Option<u16>, state: &str) -> FleetVehicle {
-        FleetVehicle { operator: 0, number: number.into(), vehicle_type: vehicle_type.into(), year, plate: String::new(), state: state.into() }
+        FleetVehicle { operator: 0, number: number.into(), vehicle_type: vehicle_type.into(), year, plate: String::new(), state: state.into(), car_id: None }
     }
 
     #[test]
@@ -375,6 +387,23 @@ mod tests {
         let a = veh("109", "Ringhoffer", Some(1901), "");
         let b = veh("109", "SOR TNS 18", Some(2022), "");
         assert_eq!(preferred(&[&a, &b]), Some(1));
+    }
+
+    #[test]
+    fn vehicle_url_uses_car_id() {
+        let op = FleetOperator { gtfs_name: DPP.into(), site_id: 106 };
+        let mut v = veh("9301", "Škoda 15T3", Some(2014), "zar");
+        v.car_id = Some(85346);
+        assert_eq!(vehicle_url(&op, &v), "https://seznam-autobusu.cz/vuz/85346");
+        v.car_id = None;
+        assert_eq!(vehicle_url(&op, &v), "https://seznam-autobusu.cz/seznam?prov=1&iddopravce=106&ciselnaRada=9301");
+    }
+
+    #[test]
+    fn vehicle_without_car_id_deserializes() {
+        let v: FleetVehicle =
+            serde_json::from_str(r#"{"operator":0,"number":"1","vehicle_type":"T","year":null,"plate":"","state":"zar"}"#).unwrap();
+        assert_eq!(v.car_id, None);
     }
 
     #[test]

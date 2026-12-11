@@ -589,6 +589,7 @@ mod fleet_fill_tests {
             year: Some(y),
             plate: p.into(),
             state: String::new(),
+            car_id: None,
         };
         Fleet::new(FleetFile {
             downloaded: "2026-12-10".into(),
@@ -690,8 +691,8 @@ mod change_vehicle_tests {
                 FleetOperator { gtfs_name: "ARRIVA CITY a.s.".into(), site_id: 89 },
             ],
             vehicles: vec![
-                FleetVehicle { operator: 0, number: "8775".into(), vehicle_type: "SOR NB 12".into(), year: None, plate: "1AB 1111".into(), state: String::new() },
-                FleetVehicle { operator: 1, number: "8775".into(), vehicle_type: "Iveco Crossway".into(), year: None, plate: "2BC 2222".into(), state: String::new() },
+                FleetVehicle { operator: 0, number: "8775".into(), vehicle_type: "SOR NB 12".into(), year: None, plate: "1AB 1111".into(), state: String::new(), car_id: None },
+                FleetVehicle { operator: 1, number: "8775".into(), vehicle_type: "Iveco Crossway".into(), year: None, plate: "2BC 2222".into(), state: String::new(), car_id: None },
             ],
         })
     }
@@ -743,7 +744,7 @@ mod typed_type_tests {
         Fleet::new(FleetFile {
             downloaded: "2026-12-10".into(),
             operators: vec![FleetOperator { gtfs_name: "DPP".into(), site_id: 106 }],
-            vehicles: vec![FleetVehicle { operator: 0, number: "8775".into(), vehicle_type: "SOR NB 12".into(), year: None, plate: "1AB 1111".into(), state: String::new() }],
+            vehicles: vec![FleetVehicle { operator: 0, number: "8775".into(), vehicle_type: "SOR NB 12".into(), year: None, plate: "1AB 1111".into(), state: String::new(), car_id: None }],
         })
     }
 

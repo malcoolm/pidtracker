@@ -33,6 +33,9 @@ pub struct FleetRow {
     /// Kód stavu vozu (`zar` = provozní); starší CSV sloupec nemá.
     #[serde(rename = "stav", default)]
     pub state: String,
+    /// ID vozu na webu (`data-car-id`, odkaz `/vuz/{id}`, #48); starší CSV sloupec nemá.
+    #[serde(rename = "id", default)]
+    pub car_id: Option<u32>,
 }
 
 pub fn read_operators(csv: &str) -> Result<Vec<OperatorRow>> {
@@ -58,6 +61,7 @@ pub fn build_rows(pages: &[(OperatorRow, Vec<FleetPage>)]) -> Vec<FleetRow> {
                     year: v.year,
                     plate: v.plate.clone(),
                     state: v.state.clone(),
+                    car_id: v.car_id.parse().ok(),
                 };
                 match by_car.get(&v.car_id) {
                     Some((true, _)) => {}
@@ -72,7 +76,8 @@ pub fn build_rows(pages: &[(OperatorRow, Vec<FleetPage>)]) -> Vec<FleetRow> {
     let mut rows: Vec<FleetRow> = by_car.into_values().map(|(_, r)| r).collect();
     rows.sort_by(|a, b| {
         let num = |r: &FleetRow| r.number.parse::<u64>().unwrap_or(u64::MAX);
-        (a.operator.as_str(), num(a), a.number.as_str()).cmp(&(b.operator.as_str(), num(b), b.number.as_str()))
+        // ID vozu jako poslední klíč: stálé pořadí vozů se stejným číslem mezi běhy (méně změn v CSV).
+        (a.operator.as_str(), num(a), a.number.as_str(), a.car_id).cmp(&(b.operator.as_str(), num(b), b.number.as_str(), b.car_id))
     });
     rows
 }
@@ -137,6 +142,7 @@ pub fn to_fleet_file(rows: &[FleetRow], operators: &[OperatorRow], downloaded: &
                     year: r.year,
                     plate: r.plate.clone(),
                     state: r.state.clone(),
+                    car_id: r.car_id,
                 })
             })
             .collect(),
@@ -192,15 +198,24 @@ mod tests {
                 year: Some(2016),
                 plate: "3SC 3505".into(),
                 state: "zar".into(),
+                car_id: Some(58451),
             }
         );
         let csv = write_csv(&rows);
-        assert!(csv.starts_with("dopravce,cislo,typ,rok,spz,stav\n"));
+        assert!(csv.starts_with("dopravce,cislo,typ,rok,spz,stav,id\n"));
         assert_eq!(read_csv(&csv).unwrap(), rows);
 
         let a = op("A", 1);
         let numeric = build_rows(&[(a, vec![page("A", vec![sv("1", "1000", "A"), sv("2", "999", "A")])])]);
         assert_eq!(numeric.iter().map(|r| r.number.as_str()).collect::<Vec<_>>(), ["999", "1000"]);
+    }
+
+    #[test]
+    fn same_number_sorted_by_car_id() {
+        let a = op("A", 1);
+        let cars: Vec<ScrapedVehicle> = ["30", "4", "200", "17"].iter().map(|c| sv(c, "100", "A")).collect();
+        let rows = build_rows(&[(a, vec![page("A", cars)])]);
+        assert_eq!(rows.iter().map(|r| r.car_id).collect::<Vec<_>>(), [Some(4), Some(17), Some(30), Some(200)]);
     }
 
     #[test]
@@ -222,8 +237,14 @@ mod tests {
 
     fn rows(op: &str, n: usize) -> Vec<FleetRow> {
         (0..n)
-            .map(|i| FleetRow { operator: op.into(), number: i.to_string(), vehicle_type: "T".into(), year: None, plate: String::new(), state: String::new() })
+            .map(|i| FleetRow { operator: op.into(), number: i.to_string(), vehicle_type: "T".into(), year: None, plate: String::new(), state: String::new(), car_id: None })
             .collect()
+    }
+
+    #[test]
+    fn csv_without_id_column_reads() {
+        let rows = read_csv("dopravce,cislo,typ,rok,spz,stav\nA s.r.o.,1,T,2020,,zar\n").unwrap();
+        assert_eq!(rows[0].car_id, None);
     }
 
     #[test]
@@ -250,12 +271,14 @@ mod tests {
             year: None,
             plate: "1AB".into(),
             state: "muz".into(),
+            car_id: Some(85346),
         }];
         let f = to_fleet_file(&rows, &ops, "2026-12-10");
         assert_eq!(f.downloaded, "2026-12-10");
         assert_eq!(f.operators[usize::from(f.vehicles[0].operator)].site_id, 2);
         assert_eq!(f.vehicles[0].state, "muz");
         assert_eq!(f.vehicles[0].plate, "1AB");
+        assert_eq!(f.vehicles[0].car_id, Some(85346));
     }
 
     #[test]
