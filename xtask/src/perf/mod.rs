@@ -52,7 +52,9 @@ fn timed_menu(ctx: &Ctx, item: &str, step: &str, done_cond: &str) -> Result<f64>
 }
 
 /// Vyplní vyhledávací pole se zástupným textem `placeholder` a klepne na čip zastávky `stop`.
-fn pick_stop(ctx: &Ctx, placeholder: &str, stop: &str) -> Result<()> {
+/// `clear` = měření, které se vymaže těsně před klepnutím (ve stejném skriptu), aby první záznam
+/// patřil právě této zastávce, ne např. nejbližší zastávce vybrané podle polohy.
+fn pick_stop(ctx: &Ctx, placeholder: &str, stop: &str, clear: Option<&str>) -> Result<()> {
     let (p, s) = (serde_json::to_string(placeholder)?, serde_json::to_string(stop)?);
     ctx.wait(&format!("document.querySelector('input[placeholder=' + JSON.stringify({p}) + ']')"))?;
     ctx.safari.exec(&format!(
@@ -64,7 +66,11 @@ fn pick_stop(ctx: &Ctx, placeholder: &str, stop: &str) -> Result<()> {
            .find(c => c.firstChild && c.firstChild.textContent.trim() === {s})"
     );
     ctx.wait(&chip)?;
-    ctx.safari.exec(&format!("{chip}.click();"))?;
+    let clear = match clear {
+        Some(name) => format!("performance.clearMeasures({});", serde_json::to_string(name)?),
+        None => String::new(),
+    };
+    ctx.safari.exec(&format!("{clear} {chip}.click();"))?;
     Ok(())
 }
 
@@ -103,10 +109,15 @@ fn round(ctx: &Ctx) -> Result<[f64; 6]> {
     // Odjezdy: nová jízda → zastávka Malovanka.
     ctx.open("")?;
     ctx.click_text("＋ Nová jízda")?;
-    ctx.safari.exec("performance.clearMeasures('pt:odjezdy');")?;
-    pick_stop(ctx, "Hledat zastávku nebo napsat název…", "Malovanka")?;
+    pick_stop(ctx, "Hledat zastávku nebo napsat název…", "Malovanka", Some("pt:odjezdy"))?;
     ctx.wait("document.querySelector('.dep-row')")?;
     let odjezdy = first_measure(ctx, "pt:odjezdy")?;
+    // Pojistka: měřila se opravdu Malovanka, ne zastávka vybraná podle polohy.
+    // (Po výběru čip zmizí mezi návrhy okolí; název zůstane v poli.)
+    let vybrana = ctx.safari.exec("const i = document.querySelector('input[placeholder=\"Hledat zastávku nebo napsat název…\"]'); return i && i.value")?;
+    if vybrana.as_str() != Some("Malovanka") {
+        bail!("odjezdy: vybraná zastávka je {vybrana}, čekáno Malovanka");
+    }
 
     // Spojení Malovanka → Národní třída, odjezd teď.
     ctx.open("")?;
@@ -117,8 +128,8 @@ fn round(ctx: &Ctx) -> Result<[f64; 6]> {
         ctx.safari.exec("document.querySelector('.search-from').click();")?;
         ctx.click_text("Jiná zastávka…")?;
     }
-    pick_stop(ctx, "Odkud – zastávka…", "Malovanka")?;
-    pick_stop(ctx, "Kam – zastávka…", "Národní třída")?;
+    pick_stop(ctx, "Odkud – zastávka…", "Malovanka", None)?;
+    pick_stop(ctx, "Kam – zastávka…", "Národní třída", None)?;
     ctx.safari.exec("performance.clearMeasures('pt:spojeni');")?;
     ctx.click_text("Hledat")?;
     ctx.safari.wait_until("document.querySelector('.journey-card')", Duration::from_secs(30))?;
