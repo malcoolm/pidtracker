@@ -103,6 +103,17 @@ pub fn patch_sw(src: &str, build_id: &str, precache: &[String]) -> String {
     src.replace("__BUILD_ID__", build_id).replace("__PRECACHE__", &list)
 }
 
+/// Vozový park do `dist/` a pak seznam přednačtení do sw.js – v tomto pořadí, aby v něm
+/// vozový park byl (#40).
+fn finish_dist(root: &Path, dist: &Path, build_id: &str) -> Result<()> {
+    fleet::bundle(root, dist)?;
+    let sw_path = dist.join("sw.js");
+    let sw = std::fs::read_to_string(&sw_path).context("dist/sw.js chybí")?;
+    let precache = precache_list(dist)?;
+    std::fs::write(&sw_path, patch_sw(&sw, build_id, &precache))?;
+    Ok(())
+}
+
 /// Soubory aplikace, které si service worker uloží při instalaci (bez dat, sw.js a version.json).
 /// Cesty jsou relativní k umístění sw.js; "./" je samotná stránka.
 pub fn precache_list(dist: &Path) -> Result<Vec<String>> {
@@ -192,11 +203,6 @@ fn dist(public_url: &str, data: DataSource) -> Result<()> {
     });
     std::fs::write(dist.join("version.json"), serde_json::to_string_pretty(&version_json)?)?;
 
-    let sw_path = dist.join("sw.js");
-    let sw = std::fs::read_to_string(&sw_path).context("dist/sw.js chybí")?;
-    let precache = precache_list(&dist)?;
-    std::fs::write(&sw_path, patch_sw(&sw, &build_id, &precache))?;
-
     let source = match data {
         DataSource::None => None,
         DataSource::Local(p) => Some(gtfs_prep::FeedSource::Path(p)),
@@ -215,7 +221,7 @@ fn dist(public_url: &str, data: DataSource) -> Result<()> {
         );
     }
 
-    fleet::bundle(&root, &dist)?;
+    finish_dist(&root, &dist, &build_id)?;
 
     println!("dist hotov: {} ({build_id})", dist.display());
     Ok(())
@@ -323,5 +329,23 @@ mod tests {
                 "style-2.css",
             ]
         );
+    }
+
+    #[test]
+    fn service_worker_precaches_bundled_fleet() {
+        let root = std::env::temp_dir().join(format!("pt-finish-{}", std::process::id()));
+        let dist = root.join("dist");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::create_dir_all(&dist).unwrap();
+        std::fs::write(dist.join("index.html"), "x").unwrap();
+        std::fs::write(dist.join("sw.js"), "const PRECACHE = __PRECACHE__;").unwrap();
+        std::fs::write(root.join(fleet::OPERATORS_CSV), "gtfs_nazev,iddopravce\nDP,106\n").unwrap();
+        std::fs::write(root.join(fleet::FLEET_CSV), "dopravce,cislo,typ,rok,spz\nDP,9301,Škoda 15T3,2014,\n").unwrap();
+        std::fs::write(root.join(fleet::FLEET_META), r#"{"stazeno": "2026-12-10"}"#).unwrap();
+        finish_dist(&root, &dist, "B").unwrap();
+        let sw = std::fs::read_to_string(dist.join("sw.js")).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(sw.contains("data/vozovy-park.json"), "{sw}");
     }
 }

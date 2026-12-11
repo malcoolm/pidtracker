@@ -172,9 +172,11 @@ pub fn vehicle_info(ride: &Ride, fleet: Option<&Fleet>) -> Option<VehicleInfo> {
         ("", None) => return None,
         (t, _) => t.to_string(),
     };
+    // Rok jen k typu nalezeného vozu; uložený typ jiného vozu téhož čísla rok nedostane (#40).
+    let same_vehicle = found.as_ref().is_some_and(|f| stored.is_empty() || stored == f.vehicle.vehicle_type.trim());
     Some(VehicleInfo {
         vehicle_type,
-        year: found.as_ref().and_then(|f| f.vehicle.year),
+        year: found.as_ref().filter(|_| same_vehicle).and_then(|f| f.vehicle.year),
         site_url: found.as_ref().map(|f| site_url(f.operator.site_id, &f.vehicle.number)),
     })
 }
@@ -395,5 +397,16 @@ mod tests {
         assert_eq!(f.find(DPP, "109").unwrap().vehicle.vehicle_type, "SOR TNS 18");
         assert!(f.find(DPP, "05").is_none());
         assert_eq!(f.ambiguous(), vec![(DPP.to_string(), "05".to_string())]);
+    }
+
+    #[test]
+    fn stored_type_of_other_vehicle_gets_no_year() {
+        // Starší jízda s typem jiného vozu téhož čísla: rok předvoleného vozu k němu nepatří (#40).
+        let mut r = ride(DPP, "8775", "Tatra T3");
+        let i = vehicle_info(&r, Some(&fleet())).unwrap();
+        assert_eq!((i.vehicle_type.as_str(), i.year), ("Tatra T3", None));
+        assert!(i.site_url.is_some());
+        r.vehicle_type = "SOR NB 12".into();
+        assert_eq!(vehicle_info(&r, Some(&fleet())).unwrap().year, Some(2017));
     }
 }
