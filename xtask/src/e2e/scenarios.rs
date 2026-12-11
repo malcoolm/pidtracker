@@ -20,6 +20,11 @@ pub fn all() -> Vec<(&'static str, Scenario)> {
         ("typ_vymazany", typ_vymazany),
         ("typ_bez_cisla", typ_bez_cisla),
         ("cislo_z_mezer", cislo_z_mezer),
+        ("typ_109_sor", typ_109_sor),
+        ("typ_psany_radek", typ_psany_radek),
+        ("typ_predvyplni_po_nacteni", typ_predvyplni_po_nacteni),
+        ("typ_offline", typ_offline),
+        ("statistiky_vozy_dvou_dopravcu", statistiky_vozy_dvou_dopravcu),
         ("statistiky_sklonovani", statistiky_sklonovani),
         ("statistiky_km", statistiky_km),
         ("vzhled_prepinac", vzhled_prepinac),
@@ -205,7 +210,124 @@ fn cislo_z_mezer(ctx: &Ctx) -> Result<Outcome> {
         return Ok(Outcome::Fail(format!("u jízdy s číslem chybí „vůz 3031“: „{}“", with_number.trim())));
     }
     let row = row_text(ctx, "Anděl")?;
-    Ok(if row.contains("vůz") { Outcome::Fail(format!("řádek obsahuje „vůz“: „{}“", row.trim())) } else { Outcome::Pass })
+    if row.contains("vůz") {
+        return Ok(Outcome::Fail(format!("řádek obsahuje „vůz“: „{}“", row.trim())));
+    }
+    // Detail (úprava jízdy): bez typu a odkazu na vůz, jako jízda bez čísla.
+    open_ride(ctx, "Anděl")?;
+    let detail = ctx.js_text("return document.querySelector('section.edit').textContent")?;
+    Ok(if detail.contains("Typ:") || detail.contains("seznam-autobusu.cz ↗") {
+        Outcome::Fail(format!("detail ukazuje údaje o voze: „{}“", detail.trim()))
+    } else {
+        Outcome::Pass
+    })
+}
+
+/// Hodnota pole „Typ vozu“ v otevřené úpravě jízdy.
+const TYPE_VALUE: &str = "(() => { const l = [...document.querySelectorAll('label')].find(x => x.firstChild && x.firstChild.textContent.trim() === 'Typ vozu'); return l ? l.querySelector('input').value : null; })()";
+
+/// Řádek „Typ: …“ v úpravě jízdy (prázdný, když není).
+const TYPE_LINE: &str = "return [...document.querySelectorAll('section.edit p')].map(p => p.textContent.trim()).find(t => t.startsWith('Typ:')) || ''";
+
+/// AC: DPP 109 je SOR TNS 18 (výroba 2022), ne historický Ringhoffer stejného čísla.
+fn typ_109_sor(ctx: &Ctx) -> Result<Outcome> {
+    ctx.open_history(&seed::vehicle_rides(ctx.now))?;
+    ctx.wait("document.body.textContent.includes('SOR TNS 18')").ok();
+    let row = row_text(ctx, "Florenc")?;
+    if row.contains("Ringhoffer") {
+        return Ok(Outcome::Fail(format!("historický vůz: „{}“", row.trim())));
+    }
+    if let o @ Outcome::Fail(_) = expect_contains(&row, "SOR TNS 18") {
+        return Ok(o);
+    }
+    open_ride(ctx, "Florenc")?;
+    Ok(expect_contains(&ctx.js_text(TYPE_LINE)?, "Typ: SOR TNS 18 · výroba 2022"))
+}
+
+/// AC: při psaní nového typu ukazuje řádek „Typ: …“ psaný typ, bez roku starého vozu.
+fn typ_psany_radek(ctx: &Ctx) -> Result<Outcome> {
+    ctx.open_history(&seed::feature_rides(ctx.now, None))?;
+    open_ride(ctx, "Dejvická")?;
+    ctx.wait(&format!("({TYPE_VALUE} || '').includes('SOR')"))?;
+    fill(ctx, "Typ vozu", "Škoda 15T")?;
+    let line = ctx.js_text(TYPE_LINE)?;
+    Ok(if line == "Typ: Škoda 15T" { Outcome::Pass } else { Outcome::Fail(format!("čekáno „Typ: Škoda 15T“, je „{line}“")) })
+}
+
+/// AC: úprava jízdy otevřená dřív, než se načte vozový park, si typ po načtení sama předvyplní.
+/// Vozový park se zpozdí na serveru; service worker a jeho cache se předem smažou, jinak by
+/// vozový park přišel hned z cache.
+fn typ_predvyplni_po_nacteni(ctx: &Ctx) -> Result<Outcome> {
+    ctx.open_history(&seed::feature_rides(ctx.now, None))?;
+    reset_service_worker(ctx)?;
+    ctx.faults.set_slow("/data/vozovy-park.json", std::time::Duration::from_secs(6));
+    ctx.open("")?;
+    ctx.menu("Historie")?;
+    ctx.click_text("Vše")?;
+    open_ride(ctx, "Dejvická")?;
+    let before = ctx.safari.exec(&format!("return {TYPE_VALUE}"))?;
+    if before.as_str() != Some("") {
+        return Ok(Outcome::Fail(format!("vozový park se načetl dřív, než se otevřela úprava (pole: {before})")));
+    }
+    if ctx.wait(&format!("({TYPE_VALUE} || '').includes('SOR NS 12 electric')")).is_err() {
+        let now = ctx.safari.exec(&format!("return {TYPE_VALUE}"))?;
+        return Ok(Outcome::Fail(format!("pole se po načtení vozového parku nepředvyplnilo (je {now})")));
+    }
+    Ok(Outcome::Pass)
+}
+
+/// Odregistruje service worker a smaže jeho cache (stav jako před první návštěvou nové verze).
+fn reset_service_worker(ctx: &Ctx) -> Result<()> {
+    let r = ctx.safari.exec_async(
+        "navigator.serviceWorker.getRegistrations()
+           .then(rs => Promise.all(rs.map(r => r.unregister())))
+           .then(() => caches.keys()).then(ks => Promise.all(ks.map(k => caches.delete(k))))
+           .then(() => done('ok'), e => done(String(e)));",
+    )?;
+    if r.as_str() != Some("ok") {
+        bail!("smazání service workeru selhalo: {r}");
+    }
+    Ok(())
+}
+
+/// AC: první otevření nové verze offline (server neodpovídá, jako režim Letadlo): typy vozů jsou
+/// vidět, protože vozový park service worker přednačetl při instalaci. Stránka se před tím
+/// načte jen jednou online a bez service workeru, takže se vozový park do cache nedostane
+/// jinak než přednačtením.
+fn typ_offline(ctx: &Ctx) -> Result<Outcome> {
+    ctx.open_history(&seed::feature_rides(ctx.now, None))?;
+    reset_service_worker(ctx)?;
+    ctx.open("")?;
+    let r = ctx.safari.exec_async("navigator.serviceWorker.ready.then(() => done('ok'), e => done(String(e)));")?;
+    if r.as_str() != Some("ok") {
+        return Ok(Outcome::Fail(format!("service worker: {r}")));
+    }
+    ctx.faults.offline.store(true, std::sync::atomic::Ordering::SeqCst);
+    ctx.open("")?;
+    ctx.menu("Historie")?;
+    ctx.click_text("Vše")?;
+    ctx.wait("document.body.textContent.includes('SOR NS 12 electric')").ok();
+    let row = row_text(ctx, "Dejvická")?;
+    ctx.faults.offline.store(false, std::sync::atomic::Ordering::SeqCst);
+    Ok(expect_contains(&row, "SOR NS 12 electric"))
+}
+
+/// AC: „Nejčastější vozy“ – stejné číslo u dvou dopravců jsou dva řádky, každý se svým typem.
+fn statistiky_vozy_dvou_dopravcu(ctx: &Ctx) -> Result<Outcome> {
+    ctx.open_history(&seed::vehicle_rides(ctx.now))?;
+    ctx.menu("Statistiky")?;
+    ctx.wait("document.querySelector('.stats')")?;
+    ctx.click_text("Celkem")?;
+    let items = "[...document.querySelectorAll('h4')].find(h => h.textContent === 'Nejčastější vozy')";
+    ctx.wait(&format!("{items} && document.body.textContent.includes('Mercedes-Benz Tourismo RHD')")).ok();
+    let rows = ctx.safari.exec(&format!(
+        "const h = {items}; return h ? [...h.nextElementSibling.querySelectorAll('.count-name')].map(e => e.textContent).filter(t => t.startsWith('8002')) : []"
+    ))?;
+    let rows: Vec<String> = rows.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+    let ok = rows.len() == 2
+        && rows.iter().any(|r| r.contains("Mercedes-Benz Tourismo RHD"))
+        && rows.iter().any(|r| r.contains("Iveco Crossway LE LINE 12M"));
+    Ok(if ok { Outcome::Pass } else { Outcome::Fail(format!("řádky s vozem 8002: {rows:?}")) })
 }
 
 /// Je dnes sezónní vzhled (Vánoce, Halloween) při zapnutém přepínači a bez vynucení?

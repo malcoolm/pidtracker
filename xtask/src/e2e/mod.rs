@@ -43,13 +43,15 @@ pub struct Ctx<'a> {
     /// Sestavení obsahuje jízdní řád (jinak testy kilometrů „přeskočeno“).
     pub has_timetable: bool,
     pub now: DateTime<FixedOffset>,
+    /// Simulované poruchy serveru (výpadek sítě, pomalý soubor); po každém scénáři se vrátí.
+    pub faults: std::sync::Arc<crate::preview::Faults>,
     shot_no: Cell<u32>,
     review: RefCell<Review>,
 }
 
 impl<'a> Ctx<'a> {
     pub fn new(safari: &'a Safari, base: String, out_dir: PathBuf, has_timetable: bool, now: DateTime<FixedOffset>) -> Self {
-        Ctx { safari, base, out_dir, has_timetable, now, shot_no: Cell::new(0), review: RefCell::new(None) }
+        Ctx { safari, base, out_dir, has_timetable, now, faults: Default::default(), shot_no: Cell::new(0), review: RefCell::new(None) }
     }
 
     /// Spustí JavaScript a vrátí výsledek jako text (pro porovnání v testech).
@@ -168,7 +170,9 @@ pub fn run(root: &Path, dist: &Path, has_timetable: bool) -> Result<()> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let base = format!("http://{}/", listener.local_addr()?);
     let served = dist.to_path_buf();
-    std::thread::spawn(move || crate::preview::serve(&served, listener));
+    let faults = std::sync::Arc::new(crate::preview::Faults::default());
+    let server_faults = faults.clone();
+    std::thread::spawn(move || crate::preview::serve_faulty(&served, listener, server_faults));
 
     let now = chrono::Local::now().fixed_offset();
     let out_dir = root.join("target/e2e").join(now.format("%Y%m%d-%H%M%S").to_string());
@@ -182,12 +186,14 @@ pub fn run(root: &Path, dist: &Path, has_timetable: bool) -> Result<()> {
     .context("obsluha Ctrl+C")?;
     let safari = Safari::start("e2e")?;
     safari.set_window(WINDOW.0, WINDOW.1)?;
-    let ctx = Ctx { safari: &safari, base, out_dir: out_dir.clone(), has_timetable, now, shot_no: Cell::new(0), review: RefCell::new(None) };
+    let ctx = Ctx { faults, ..Ctx::new(&safari, base, out_dir.clone(), has_timetable, now) };
 
     let mut results = Vec::new();
     for (name, scenario) in scenarios::all() {
         *ctx.review.borrow_mut() = None;
         let outcome = scenario(&ctx).unwrap_or_else(|e| Outcome::Fail(format!("{e:#}")));
+        ctx.faults.offline.store(false, std::sync::atomic::Ordering::SeqCst);
+        ctx.faults.clear_slow();
         let review = ctx.review.borrow_mut().take();
         println!("{}", console_line(name, &outcome, review.is_some()));
         results.push((name.to_string(), outcome, review));

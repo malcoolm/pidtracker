@@ -98,13 +98,43 @@ fn read_head(stream: &mut std::net::TcpStream) -> Result<String, &'static str> {
     Ok(String::from_utf8_lossy(&head).into_owned())
 }
 
-fn respond(mut stream: std::net::TcpStream, dist: &Path, timeout: std::time::Duration) -> std::io::Result<()> {
+/// Simulované poruchy pro automatické testy (`cargo xtask e2e`, #40): výpadek sítě a pomalý soubor.
+#[derive(Default)]
+pub struct Faults {
+    /// Spojení se zavře bez odpovědi (jako režim Letadlo).
+    pub offline: std::sync::atomic::AtomicBool,
+    slow: std::sync::Mutex<Option<(String, std::time::Duration)>>,
+}
+
+impl Faults {
+    /// Odpověď na cestu končící `path` se zpozdí o `delay`.
+    pub fn set_slow(&self, path: &str, delay: std::time::Duration) {
+        *self.slow.lock().unwrap_or_else(|e| e.into_inner()) = Some((path.to_string(), delay));
+    }
+
+    pub fn clear_slow(&self) {
+        *self.slow.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn delay_for(&self, target: &str) -> Option<std::time::Duration> {
+        let path = target.split(['?', '#']).next().unwrap_or("");
+        self.slow.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(p, _)| path.ends_with(p.as_str())).map(|(_, d)| *d)
+    }
+}
+
+fn respond(mut stream: std::net::TcpStream, dist: &Path, timeout: std::time::Duration, faults: &Faults) -> std::io::Result<()> {
     use std::io::Write;
     stream.set_read_timeout(Some(timeout))?;
     let head = read_head(&mut stream);
+    if faults.offline.load(std::sync::atomic::Ordering::SeqCst) {
+        return stream.shutdown(std::net::Shutdown::Both);
+    }
     let request = head.as_deref().unwrap_or("");
     let mut parts = request.lines().next().unwrap_or("").split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or("/"));
+    if let Some(d) = faults.delay_for(target) {
+        std::thread::sleep(d);
+    }
     let text = "text/plain; charset=utf-8";
     let (status, ctype, body, allow) = match (&head, method, resolve(dist, target)) {
         (Err(status), _, _) => (*status, text, Vec::new(), false),
@@ -135,12 +165,22 @@ pub fn serve(dist: &Path, listener: TcpListener) -> Result<()> {
     serve_with(dist, listener, READ_TIMEOUT)
 }
 
+/// Jako `serve`, ale s řízenými poruchami (automatické testy).
+pub fn serve_faulty(dist: &Path, listener: TcpListener, faults: std::sync::Arc<Faults>) -> Result<()> {
+    serve_inner(dist, listener, READ_TIMEOUT, faults)
+}
+
 fn serve_with(dist: &Path, listener: TcpListener, timeout: std::time::Duration) -> Result<()> {
+    serve_inner(dist, listener, timeout, std::sync::Arc::new(Faults::default()))
+}
+
+fn serve_inner(dist: &Path, listener: TcpListener, timeout: std::time::Duration, faults: std::sync::Arc<Faults>) -> Result<()> {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let dist = dist.to_path_buf();
+        let faults = faults.clone();
         std::thread::spawn(move || {
-            let _ = respond(stream, &dist, timeout);
+            let _ = respond(stream, &dist, timeout, &faults);
         });
     }
     Ok(())
@@ -259,5 +299,41 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(3), "spojení nezavřeno včas");
         assert!(r.is_empty() || r.starts_with("HTTP/1.1 408"), "{r}");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn start_faulty() -> (std::net::SocketAddr, std::sync::Arc<Faults>) {
+        let d = dist();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let faults = std::sync::Arc::new(Faults::default());
+        let f = faults.clone();
+        std::thread::spawn(move || serve_faulty(&d, listener, f));
+        (addr, faults)
+    }
+
+    #[test]
+    fn offline_drops_connection_without_response() {
+        let (addr, faults) = start_faulty();
+        assert!(get(addr, "/index.html").starts_with("HTTP/1.1 200"));
+        faults.offline.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(raw(addr, b"GET /index.html HTTP/1.1\r\n\r\n"), "");
+        faults.offline.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(get(addr, "/index.html").starts_with("HTTP/1.1 200"));
+    }
+
+    #[test]
+    fn slow_path_is_delayed_others_not() {
+        let (addr, faults) = start_faulty();
+        faults.set_slow("/data/manifest.json", std::time::Duration::from_millis(600));
+        let t = std::time::Instant::now();
+        assert!(get(addr, "/index.html").starts_with("HTTP/1.1 200"));
+        assert!(t.elapsed() < std::time::Duration::from_millis(400));
+        let t = std::time::Instant::now();
+        assert!(get(addr, "/data/manifest.json").starts_with("HTTP/1.1 200"));
+        assert!(t.elapsed() >= std::time::Duration::from_millis(600));
+        faults.clear_slow();
+        let t = std::time::Instant::now();
+        get(addr, "/data/manifest.json");
+        assert!(t.elapsed() < std::time::Duration::from_millis(400));
     }
 }

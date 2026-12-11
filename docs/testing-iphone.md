@@ -459,7 +459,11 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 
 ## Kontrolní bod AC – správný vůz u stejných čísel a drobnosti (#40)
 
-> Automaticky: `cargo xtask e2e` (DPP 3031 = SOR NS 12 electric, číslo jen z mezer) a návrat do Historie po úpravě, smazání a s filtrem „Vše“ (#49). Ručně předvyplnění typu po načtení vozového parku a režim Letadlo.
+> Automaticky: `cargo xtask e2e` pokrývá všechny body níž: 3031 a 109, předvyplnění typu po
+> pozdním načtení vozového parku (server ho zdrží), řádek „Typ:“ při psaní, číslo jen z mezer
+> (karta i úprava), první otevření offline (server přestane odpovídat) a „Nejčastější vozy“ u dvou
+> dopravců. Dále návrat do Historie po úpravě, smazání a s filtrem „Vše“ (#49). Na iPhonu jen
+> volitelně: skutečný režim Letadlo.
 
 - [ ] Jízda DPP autobusem **3031** (ručně: Úprava jízdy → Číslo vozu 3031, dopravce DPP): typ je
       SOR NS 12 electric (2025), ne Karosa. Obdobně **109** = SOR TNS 18 (2022), ne Ringhoffer.

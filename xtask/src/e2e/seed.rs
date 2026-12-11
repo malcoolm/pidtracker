@@ -58,6 +58,31 @@ fn ride(id: &str, board: DateTime<FixedOffset>, from: &str, to: &str, route: &st
     }
 }
 
+/// Druhý dopravce s vozem 8002 (u DPP je 8002 Mercedes-Benz Tourismo RHD, tady Iveco Crossway
+/// LE LINE 12M). Po obnově vozového parku ověř, že oba vozy jsou pořád v provozu (`zar`).
+pub const EKOSERVIS: &str = "EKOSERVIS TRANSPEED, a.s.";
+
+/// Autobusové jízdy s vozy pro kontrolní bod AC (#40), včera dopoledne, bez ručního typu:
+/// `v109` (DPP 109 = SOR TNS 18 z roku 2022, ne historický Ringhoffer) a `a8002`/`b8002`
+/// (stejné číslo u DPP a u dopravce `EKOSERVIS`).
+pub fn vehicle_rides(now: DateTime<FixedOffset>) -> Vec<Ride> {
+    let base = (now - Duration::days(1))
+        .date_naive()
+        .and_hms_opt(9, 0, 0)
+        .and_then(|t| t.and_local_timezone(*now.offset()).single())
+        .expect("platný čas");
+    [("v109", "Florenc", "109", DPP), ("a8002", "Hradčanská", "8002", DPP), ("b8002", "Karlovo náměstí", "8002", EKOSERVIS)]
+        .iter()
+        .enumerate()
+        .map(|(i, (id, from, vehicle, operator))| {
+            let mut r = ride(id, base + Duration::hours(i as i64), from, "Cíl", "136", 3);
+            r.vehicle = (*vehicle).into();
+            r.operator = (*operator).into();
+            r
+        })
+        .collect()
+}
+
 /// 40 jízd `h0`–`h39`, jedna denně zpětně od včerejška 7:00 (#49: posun v dlouhé Historii).
 pub fn history_rides(now: DateTime<FixedOffset>) -> Vec<Ride> {
     let yesterday_7 = (now - Duration::days(1))
@@ -247,5 +272,19 @@ mod tests {
         assert_eq!(ids.len(), 500);
         assert!(r.iter().filter(|x| x.board_stop_id == "U362Z1P").count() >= 150, "každá třetí jízda se skutečnou vzdáleností");
         assert!(r.iter().all(|x| x.board_time < now()));
+    }
+
+    #[test]
+    fn vehicle_rides_for_checkpoint_ac() {
+        let r = vehicle_rides(now());
+        let find = |v: &str, op: &str| r.iter().find(|x| x.vehicle == v && x.operator == op).cloned();
+        assert!(find("109", DPP).is_some());
+        assert!(find("8002", DPP).is_some());
+        assert!(find("8002", EKOSERVIS).is_some());
+        let ids: std::collections::HashSet<_> = r.iter().map(|x| x.id.clone()).collect();
+        assert_eq!(ids.len(), r.len());
+        assert!(r.iter().all(|x| x.board_time < now() && x.vehicle_type.is_empty() && x.route_type == Some(3)));
+        let stops: std::collections::HashSet<_> = r.iter().map(|x| x.board_stop_name.clone()).collect();
+        assert_eq!(stops.len(), r.len(), "nástupní zastávky odliší řádky v Historii");
     }
 }
