@@ -67,6 +67,37 @@ pub fn preferred(candidates: &[&FleetVehicle], kind: RouteKind) -> Option<usize>
     if top.next().is_some() { None } else { first }
 }
 
+/// Popisek stavu vozu podle legendy seznam-autobusu.cz; neznámý kód beze změny.
+pub fn state_label(code: &str) -> &str {
+    match code {
+        "zar" => "provozní",
+        "dilny" => "v dílnách/v opravě",
+        "doco" => "dočasně odstaven",
+        "ods" => "dlouhodobě odstaven",
+        "defod" => "definitivně odstaven",
+        "muz" => "historický/muzejní",
+        "sluz" => "služební",
+        "nzr" => "dosud nezařazen do provozu",
+        "zap" => "zapůjčen jinému dopravci",
+        "prod" => "prodán/předán jinému dopravci",
+        "zrus" => "vyřazen",
+        "vrak" => "vyřazen (existuje vrak)",
+        "srot" => "sešrotován",
+        "nez" => "neznámý",
+        other => other,
+    }
+}
+
+/// Řádek nabídky „Který vůz?“ v úpravě jízdy (#48).
+#[derive(Clone, Debug, PartialEq)]
+pub struct VehicleChoice {
+    pub vehicle_type: String,
+    pub plate: String,
+    /// „SOR NB 18 (2018) · provozní“; SPZ jen u typu, který se mezi vozy opakuje.
+    pub label: String,
+    pub selected: bool,
+}
+
 /// Stejná SPZ bez ohledu na mezery a velikost písmen.
 pub fn same_plate(a: &str, b: &str) -> bool {
     let norm = |p: &str| p.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_uppercase).collect::<String>();
@@ -163,6 +194,41 @@ impl Fleet {
             [] => None,
             many => many.iter().find(|c| same_plate(&c.vehicle.plate, plate)).map(|c| **c),
         }
+    }
+
+    /// Nabídka „Který vůz?“ (#48): vozy téhož dopravce s tímto číslem seřazené podle předvolby
+    /// pro druh jízdy; vybraný je vůz podle typu a SPZ z formuláře, jinak předvolený.
+    /// Prázdná, když číslu odpovídá nejvýš jeden vůz.
+    pub fn choices(&self, operator: &str, number: &str, kind: RouteKind, typed_type: &str, typed_plate: &str) -> Vec<VehicleChoice> {
+        let mut candidates = self.candidates(operator, number);
+        if candidates.len() < 2 {
+            return Vec::new();
+        }
+        candidates.sort_by_key(|c| std::cmp::Reverse(preference_key(c.vehicle, kind)));
+        let selected = Self::identify(&candidates, typed_type, typed_plate).or_else(|| self.find(operator, number, kind));
+        let repeated = |t: &str| candidates.iter().filter(|c| c.vehicle.vehicle_type.trim() == t.trim()).count() > 1;
+        candidates
+            .iter()
+            .map(|c| {
+                let v = c.vehicle;
+                let mut parts = vec![match v.year {
+                    Some(y) => format!("{} ({y})", v.vehicle_type.trim()),
+                    None => v.vehicle_type.trim().to_string(),
+                }];
+                if repeated(&v.vehicle_type) && !v.plate.trim().is_empty() {
+                    parts.push(v.plate.trim().to_string());
+                }
+                if !v.state.trim().is_empty() {
+                    parts.push(state_label(v.state.trim()).to_string());
+                }
+                VehicleChoice {
+                    vehicle_type: v.vehicle_type.trim().to_string(),
+                    plate: v.plate.trim().to_string(),
+                    label: parts.join(" · "),
+                    selected: selected.is_some_and(|s| std::ptr::eq(s.vehicle, v)),
+                }
+            })
+            .collect()
     }
 
     /// Vůz jízdy: podle uloženého typu a SPZ (výběr v úpravě jízdy), jinak předvolený.
@@ -614,5 +680,61 @@ mod tests {
         let f = groups();
         let out = with_fleet_types(&[kind_ride("6892", Some(0), "", "")], Some(&f));
         assert_eq!(out[0].vehicle_type, "ČKD Tatra T3");
+    }
+
+    fn labels(choices: &[VehicleChoice]) -> Vec<&str> {
+        choices.iter().map(|c| c.label.as_str()).collect()
+    }
+
+    #[test]
+    fn choices_order_and_labels() {
+        let c = groups().choices(DPP, "5002", RouteKind::Bus, "", "");
+        assert_eq!(labels(&c), ["SOR NB 18 (2018) · provozní", "Tatra T1 (1952) · historický/muzejní"]);
+        assert_eq!(c.iter().map(|c| c.selected).collect::<Vec<_>>(), [true, false]);
+        assert_eq!((c[1].vehicle_type.as_str(), c[1].plate.as_str()), ("Tatra T1", ""));
+        // Tramvajová jízda: Tatra nahoře a předvolená.
+        let c = groups().choices(DPP, "5002", RouteKind::Tram, "", "");
+        assert_eq!(labels(&c)[0], "Tatra T1 (1952) · historický/muzejní");
+        assert!(c[0].selected);
+    }
+
+    #[test]
+    fn choices_show_plate_for_repeated_type() {
+        let c = groups().choices(DPP, "04", RouteKind::Bus, "", "");
+        assert_eq!(
+            labels(&c),
+            ["Iveco Crossway LE CITY 12M (2022) · 2TE 2104 · provozní", "Iveco Crossway LE CITY 12M (2017) · 1TI 3954 · provozní"]
+        );
+        // Typ z formuláře a SPZ jiného zápisu vyberou starší vůz.
+        let c = groups().choices(DPP, "04", RouteKind::Bus, "Iveco Crossway LE CITY 12M", "1ti 3954");
+        assert_eq!(c.iter().map(|c| c.selected).collect::<Vec<_>>(), [false, true]);
+    }
+
+    #[test]
+    fn choices_select_typed_vehicle() {
+        let c = groups().choices(DPP, "5002", RouteKind::Bus, "Tatra T1", "");
+        assert_eq!(c.iter().map(|c| c.selected).collect::<Vec<_>>(), [false, true]);
+    }
+
+    #[test]
+    fn choices_empty_for_single_vehicle() {
+        assert!(groups().choices(DPP, "9301", RouteKind::Tram, "", "").is_empty());
+        assert!(groups().choices(DPP, "1", RouteKind::Tram, "", "").is_empty());
+    }
+
+    #[test]
+    fn choice_label_without_year_or_state() {
+        let mut f = file();
+        f.vehicles = vec![veh("7", "A", None, ""), veh("7", "B", Some(2000), "xyz")];
+        let c = Fleet::new(f).choices(DPP, "7", RouteKind::Other, "", "");
+        assert_eq!(labels(&c), ["B (2000) · xyz", "A"]);
+    }
+
+    #[test]
+    fn state_label_known_and_unknown() {
+        assert_eq!(state_label("zar"), "provozní");
+        assert_eq!(state_label("doco"), "dočasně odstaven");
+        assert_eq!(state_label("muz"), "historický/muzejní");
+        assert_eq!(state_label("xyz"), "xyz");
     }
 }
