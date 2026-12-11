@@ -70,6 +70,29 @@ pub fn history_rides(now: DateTime<FixedOffset>) -> Vec<Ride> {
         .collect()
 }
 
+/// `n` jízd pro měření rychlosti (#51): 3 denně zpětně od včerejška; každá třetí je skutečná
+/// 22 Malovanka → Národní třída (statistiky počítají vzdálenost), ostatní mají vymyšlená id.
+pub fn many_rides(now: DateTime<FixedOffset>, n: usize) -> Vec<Ride> {
+    let base = (now - Duration::days(1))
+        .date_naive()
+        .and_hms_opt(8, 0, 0)
+        .and_then(|t| t.and_local_timezone(*now.offset()).single())
+        .expect("platný čas");
+    (0..n)
+        .map(|i| {
+            let t = base - Duration::days((i / 3) as i64) + Duration::hours(3 * (i % 3) as i64);
+            let mut r = ride(&format!("p{i}"), t, &format!("Zastávka {i}"), &format!("Cíl {i}"), "22", 0);
+            if i % 3 == 0 {
+                let k = km_ride();
+                r.route_id = k.route_id;
+                r.board_stop_id = k.board_stop_id;
+                r.alight_stop_id = Some(k.alight_stop_id);
+            }
+            r
+        })
+        .collect()
+}
+
 /// Začátek ISO týdne `now` (pondělí 0:00) v pražském čase: statistiky aplikace počítají týdny
 /// v Praze, proto se jízdy kotví k němu, ne k „před 7 dny“ (pondělí po půlnoci, změna času).
 fn prague_week_start(now: DateTime<FixedOffset>) -> DateTime<FixedOffset> {
@@ -214,5 +237,15 @@ mod tests {
             }
             assert!(r.iter().all(|x| x.board_time <= now), "{now}: jízda v budoucnu");
         }
+    }
+
+    #[test]
+    fn many_rides_count_and_ids() {
+        let r = many_rides(now(), 500);
+        assert_eq!(r.len(), 500);
+        let ids: std::collections::HashSet<_> = r.iter().map(|x| x.id.clone()).collect();
+        assert_eq!(ids.len(), 500);
+        assert!(r.iter().filter(|x| x.board_stop_id == "U362Z1P").count() >= 150, "každá třetí jízda se skutečnou vzdáleností");
+        assert!(r.iter().all(|x| x.board_time < now()));
     }
 }

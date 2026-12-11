@@ -47,7 +47,11 @@ pub struct Ctx<'a> {
     review: RefCell<Review>,
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    pub fn new(safari: &'a Safari, base: String, out_dir: PathBuf, has_timetable: bool, now: DateTime<FixedOffset>) -> Self {
+        Ctx { safari, base, out_dir, has_timetable, now, shot_no: Cell::new(0), review: RefCell::new(None) }
+    }
+
     /// Spustí JavaScript a vrátí výsledek jako text (pro porovnání v testech).
     pub fn js_text(&self, js: &str) -> Result<String> {
         let v = self.safari.exec(js)?;

@@ -105,6 +105,12 @@ impl Safari {
         Ok(())
     }
 
+    /// Nejdelší doba asynchronního skriptu (`exec_async`).
+    pub fn set_script_timeout(&self, t: Duration) -> Result<()> {
+        self.call("POST", &self.path("/timeouts"), Some(json!({ "script": t.as_millis() as u64 })))?;
+        Ok(())
+    }
+
     /// Spustí JavaScript (tělo funkce, hodnotu vrací `return`).
     pub fn exec(&self, js: &str) -> Result<Value> {
         self.call("POST", &self.path("/execute/sync"), Some(json!({ "script": js, "args": [] })))

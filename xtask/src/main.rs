@@ -71,6 +71,15 @@ enum Cmd {
         #[arg(long)]
         no_data: bool,
     },
+    /// Změří rychlost hlavních operací v Safari a porovná s minulým buildem (jen macOS, #51).
+    Perf {
+        /// Lokální GTFS (zip nebo rozbalená složka).
+        #[arg(long, conflicts_with = "fetch_gtfs")]
+        gtfs: Option<PathBuf>,
+        /// Stáhnout aktuální PID GTFS.
+        #[arg(long)]
+        fetch_gtfs: bool,
+    },
     /// Všechny kontroly před commitem (#31): clippy (workspace i wasm32 `app`),
     /// `cargo deny check` a testy. Stejné kontroly běží v CI.
     Check,
@@ -94,6 +103,19 @@ fn main() -> Result<()> {
             dist("/", data, false)?;
             let root = root();
             e2e::run(&root, &root.join("dist"), has_timetable)
+        }
+        Cmd::Perf { gtfs, fetch_gtfs } => {
+            let data = match (gtfs, fetch_gtfs) {
+                (Some(p), _) => DataSource::Local(p),
+                (None, true) => DataSource::Fetch,
+                (None, false) => bail!("perf potřebuje jízdní řád: --fetch-gtfs nebo --gtfs <cesta>"),
+            };
+            // Bez Google Client ID, stejně jako e2e (#50).
+            dist("/", data, false)?;
+            let root = root();
+            let version: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("dist/version.json"))?)?;
+            let build = version["build_id"].as_str().unwrap_or("?").to_string();
+            perf::run(&root, &root.join("dist"), &build)
         }
         Cmd::VozovyPark { fresh } => fleet::run(&root(), fresh),
         Cmd::Check => check(),

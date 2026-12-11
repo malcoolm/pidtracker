@@ -24,6 +24,13 @@ pub struct Row {
     pub ms: [u32; 6],
 }
 
+/// Totožnost jízdního řádu z `manifest.json`: platnost feedu a velikost dat, bez času sestavení
+/// (ten je v názvu souboru a lišil by se při každém měření).
+pub fn timetable_id(manifest: &serde_json::Value) -> String {
+    let s = |k: &str| manifest[k].as_str().unwrap_or("?").to_string();
+    format!("{}..{}/{}B", s("feed_start"), s("feed_end"), manifest["bytes"].as_u64().unwrap_or(0))
+}
+
 /// Medián; prázdný vstup = `NaN`.
 pub fn median(v: &mut [f64]) -> f64 {
     if v.is_empty() {
@@ -155,5 +162,13 @@ mod tests {
     fn compare_notes_other_timetable() {
         let out = compare(&[row("Mac18,1", "a", [1; 6])], &row("Mac18,1", "b", [1; 6]));
         assert!(out.iter().any(|l| l.contains("jiný jízdní řád")), "{out:?}");
+    }
+
+    #[test]
+    fn timetable_id_ignores_build_time() {
+        let a = serde_json::json!({"file": "timetable-20261211-202612111313.pidt", "feed_start": "2026-12-11", "feed_end": "2026-12-24", "bytes": 1234});
+        let b = serde_json::json!({"file": "timetable-20261211-202612111314.pidt", "feed_start": "2026-12-11", "feed_end": "2026-12-24", "bytes": 1234});
+        assert_eq!(timetable_id(&a), timetable_id(&b));
+        assert_eq!(timetable_id(&a), "2026-12-11..2026-12-24/1234B");
     }
 }
