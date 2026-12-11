@@ -19,8 +19,8 @@ struct Cli {
 enum Cmd {
     /// Sestaví distribuční složku `dist/` pro GitHub Pages.
     Dist {
-        /// Cesta, pod kterou aplikace poběží (GitHub Pages podcesta).
-        #[arg(long, default_value = "/pidtracker/")]
+        /// Cesta, pod kterou aplikace poběží (CI předává GitHub Pages podcestu `/pidtracker/`).
+        #[arg(long, default_value = "/")]
         public_url: String,
         /// Lokální GTFS (zip nebo rozbalená složka).
         #[arg(long, conflicts_with_all = ["fetch_gtfs", "no_data"])]
@@ -168,6 +168,29 @@ fn seasonal_icons(date: chrono::NaiveDate) -> Option<&'static str> {
     })
 }
 
+/// Neverzovaný soubor s Google Client ID v kořeni repa (alternativa k proměnné prostředí).
+const CLIENT_ID_FILE: &str = ".google-client-id";
+
+/// Google Client ID: neprázdná proměnná `PIDTRACKER_GOOGLE_CLIENT_ID`, jinak první neprázdný řádek
+/// souboru [`CLIENT_ID_FILE`] (řádky s `#` jsou komentáře).
+fn google_client_id(env: Option<String>, file: Option<String>) -> Option<String> {
+    env.map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).or_else(|| {
+        file?.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string)
+    })
+}
+
+/// Client ID pro sestavení aplikace; bez něj upozorní, že přihlášení Googlem nepůjde.
+fn client_id_for(root: &Path) -> Option<String> {
+    let id = google_client_id(
+        std::env::var("PIDTRACKER_GOOGLE_CLIENT_ID").ok(),
+        std::fs::read_to_string(root.join(CLIENT_ID_FILE)).ok(),
+    );
+    if id.is_none() {
+        println!("upozornění: chybí Google Client ID (PIDTRACKER_GOOGLE_CLIENT_ID nebo {CLIENT_ID_FILE}) – přihlášení Googlem nebude fungovat");
+    }
+    id
+}
+
 fn dist(public_url: &str, data: DataSource) -> Result<()> {
     let root = root();
     let dist = root.join("dist");
@@ -176,11 +199,16 @@ fn dist(public_url: &str, data: DataSource) -> Result<()> {
     let build_id = make_build_id(version, &git_hash(), now);
     let built_at = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
 
-    let status = Command::new("trunk")
+    let mut trunk = Command::new("trunk");
+    trunk
         .args(["build", "--release", "--public-url", public_url])
         .current_dir(root.join("crates/app"))
         .env("PIDTRACKER_BUILD_ID", &build_id)
-        .env("PIDTRACKER_BUILT_AT", &built_at)
+        .env("PIDTRACKER_BUILT_AT", &built_at);
+    if let Some(id) = client_id_for(&root) {
+        trunk.env("PIDTRACKER_GOOGLE_CLIENT_ID", id);
+    }
+    let status = trunk
         .status()
         .context("spuštění trunk (nainstaluj: cargo install trunk --locked)")?;
     if !status.success() {
@@ -347,5 +375,13 @@ mod tests {
         let sw = std::fs::read_to_string(dist.join("sw.js")).unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert!(sw.contains("data/vozovy-park.json"), "{sw}");
+    }
+
+    #[test]
+    fn client_id_from_env_then_file() {
+        assert_eq!(google_client_id(Some("env.apps".into()), Some("file.apps\n".into())).as_deref(), Some("env.apps"));
+        assert_eq!(google_client_id(Some("  ".into()), Some("file.apps\n# komentář".into())).as_deref(), Some("file.apps"));
+        assert_eq!(google_client_id(None, Some("\n".into())), None);
+        assert_eq!(google_client_id(None, None), None);
     }
 }

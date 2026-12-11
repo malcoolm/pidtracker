@@ -5,3 +5,4 @@
 /.superpowers
 /crates/app/public/data
 .DS_Store
+/.google-client-id
