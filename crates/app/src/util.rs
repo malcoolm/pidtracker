@@ -38,10 +38,14 @@ pub fn perf_mark(name: &str) {
     }
 }
 
-/// Měření od značky `start_mark` do teď (#51); chyby se tiše ignorují.
+/// Měření od značky `start_mark` do teď (#51); chyby se tiše ignorují. Drží jen poslední
+/// měření daného jména a značku po něm smaže, aby se záznamy na telefonu nehromadily
+/// (tabule odjezdů se přepočítává každých 30 s).
 pub fn perf_measure(name: &str, start_mark: &str) {
     if let Some(p) = web_sys::window().and_then(|w| w.performance()) {
+        p.clear_measures_with_measure_name(name);
         let _ = p.measure_with_start_mark(name, start_mark);
+        p.clear_marks_with_mark_name(start_mark);
     }
 }
 

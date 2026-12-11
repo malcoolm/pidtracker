@@ -19,7 +19,7 @@ pub struct Row {
     pub datum: String,
     /// Model Macu (`hw.model`), nikdy jméno počítače.
     pub pocitac: String,
-    /// Soubor jízdního řádu z `dist/data/manifest.json`.
+    /// Totožnost jízdního řádu (`timetable_id`: platnost feedu a velikost dat).
     pub jizdni_rad: String,
     pub ms: [u32; 6],
 }
@@ -100,10 +100,14 @@ pub fn append(path: &Path, r: &Row) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let new = !path.exists();
+    // Prázdný soubor = nový (hlavička); chybějící konec řádku se doplní, ať se řádky neslepí.
+    let old = std::fs::read(path).unwrap_or_default();
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
     let mut text = String::new();
-    if new {
+    if !old.is_empty() && old.last() != Some(&b'\n') {
+        text.push('\n');
+    }
+    if old.is_empty() {
         text.push_str(HEADER);
         text.push('\n');
     }
@@ -170,5 +174,32 @@ mod tests {
         let b = serde_json::json!({"file": "timetable-20261211-202612111314.pidt", "feed_start": "2026-12-11", "feed_end": "2026-12-24", "bytes": 1234});
         assert_eq!(timetable_id(&a), timetable_id(&b));
         assert_eq!(timetable_id(&a), "2026-12-11..2026-12-24/1234B");
+    }
+
+    #[test]
+    fn append_writes_header_into_empty_file() {
+        let dir = std::env::temp_dir().join(format!("pt-perf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vysledky.csv");
+        std::fs::write(&path, "").unwrap();
+        let r = row("Mac18,1", "tt", [1, 2, 3, 4, 5, 6]);
+        append(&path, &r).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(parse_csv(&text), vec![r]);
+    }
+
+    #[test]
+    fn append_keeps_row_separate_without_trailing_newline() {
+        let dir = std::env::temp_dir().join(format!("pt-perf-nl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vysledky.csv");
+        let a = row("Mac18,1", "tt", [1; 6]);
+        std::fs::write(&path, format!("{HEADER}\n{}", to_csv_line(&a))).unwrap();
+        let b = row("Mac18,1", "tt", [2; 6]);
+        append(&path, &b).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(parse_csv(&text), vec![a, b]);
     }
 }

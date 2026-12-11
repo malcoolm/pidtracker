@@ -26,11 +26,14 @@ mezi sestaveními, ne o ladění výkonu.
 | Sloupec | Co | Kdo měří |
 |---|---|---|
 | `spusteni_ms` | od začátku načítání stránky po připravený jízdní řád (značka `pt:ready`) | aplikace |
-| `jizdni_rad_ms` | stažení a dekódování jízdního řádu (`timetable_loader::load`, měření `pt:jizdni-rad`) | aplikace |
+| `jizdni_rad_ms` | stažení, dekódování a sestavení indexu jízdního řádu (`timetable_loader::load`, měření `pt:jizdni-rad`) | aplikace |
 | `spojeni_ms` | `ix.plan` pro Malovanka → Národní třída, odjezd teď (měření `pt:spojeni`) | aplikace |
 | `odjezdy_ms` | `ix.departures` pro Malovanku (měření `pt:odjezdy`) | aplikace |
-| `historie_ms` | menu → Historie, filtr Vše, vykreslení 500 jízd | test |
-| `statistiky_ms` | menu → Statistiky → Celkem, karta s kilometry | test |
+| `historie_ms` | menu → Historie (výchozí filtr Já), přepnutí na Vše, vykreslení 500 jízd | test |
+| `statistiky_ms` | menu → Statistiky (výchozí Měsíc), přepnutí na Celkem, karta s kilometry | test |
+
+Obrazovky test kontroluje každých 5 ms. Safari zaokrouhluje časy na zhruba 1 ms, takže u
+`odjezdy_ms` jde hlavně o šum; varování to nevyvolá kvůli spodní hranici 50 ms.
 
 ## Formát `perf/vysledky.csv`
 
@@ -38,7 +41,8 @@ mezi sestaveními, ne o ladění výkonu.
 
 - `build` je ID sestavení (`0.12.0+3e8d87c.202612111400`).
 - `datum` je čas běhu v ISO formátu.
-- `jizdni_rad` je hodnota `file` z `dist/data/manifest.json`.
+- `jizdni_rad` je totožnost jízdního řádu z `dist/data/manifest.json`: platnost feedu a velikost
+  dat (`2026-12-11..2026-12-24/1571814B`). Název souboru nestačí, obsahuje čas sestavení.
 
 ## Mimo rozsah
 

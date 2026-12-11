@@ -74,7 +74,7 @@ fn pick_stop(ctx: &Ctx, placeholder: &str, stop: &str, clear: Option<&str>) -> R
     Ok(())
 }
 
-/// Délka prvního měření `name` (performance.measure) po posledním vymazání.
+/// Délka měření `name` (performance.measure) po posledním vymazání; aplikace drží jen poslední.
 fn first_measure(ctx: &Ctx, name: &str) -> Result<f64> {
     let n = serde_json::to_string(name)?;
     ctx.wait(&format!("performance.getEntriesByName({n}, 'measure').length > 0"))?;
@@ -122,8 +122,9 @@ fn round(ctx: &Ctx) -> Result<[f64; 6]> {
     // Spojení Malovanka → Národní třída, odjezd teď.
     ctx.open("")?;
     ctx.menu("Spojení")?;
-    // S polohou je místo pole „Odkud“ tlačítko „📍 Moje poloha“ → „Jiná zastávka…“.
-    ctx.wait("document.querySelector('input[placeholder=\"Odkud – zastávka…\"]') || document.querySelector('.search-from')")?;
+    // S polohou je místo pole „Odkud“ tlačítko „📍 Moje poloha“ → „Jiná zastávka…“. Čeká se, až
+    // se poloha dozjišťuje: když selže, aplikace sama přepne na pole Odkud.
+    ctx.wait("document.querySelector('input[placeholder=\"Odkud – zastávka…\"]') || (document.querySelector('.search-from') && !document.querySelector('.search-from').textContent.includes('zjišťuji'))")?;
     if ctx.safari.exec("return !document.querySelector('input[placeholder=\"Odkud – zastávka…\"]')")?.as_bool() == Some(true) {
         ctx.safari.exec("document.querySelector('.search-from').click();")?;
         ctx.click_text("Jiná zastávka…")?;

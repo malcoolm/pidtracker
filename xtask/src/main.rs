@@ -105,6 +105,10 @@ fn main() -> Result<()> {
             e2e::run(&root, &root.join("dist"), has_timetable)
         }
         Cmd::Perf { gtfs, fetch_gtfs } => {
+            // Před sestavením (a stahováním GTFS): jinde než na macOS by to bylo zbytečné.
+            if !cfg!(target_os = "macos") {
+                bail!("perf běží jen na macOS (Safari)");
+            }
             let data = match (gtfs, fetch_gtfs) {
                 (Some(p), _) => DataSource::Local(p),
                 (None, true) => DataSource::Fetch,

@@ -116,6 +116,12 @@ cargo xtask perf --fetch-gtfs      # nebo --gtfs .gtfs/feed
   počítače). Zpomalení o víc než 20 % a zároveň aspoň o 50 ms se vypíše jako varování (⚠).
   Jiný jízdní řád se jen poznamená.
 - Čísla z Macu ukazují trend mezi buildy, ne rychlost na telefonu.
+- Co sloupce zahrnují: `spusteni_ms` je čas od otevření stránky po připravený jízdní řád;
+  `jizdni_rad_ms` stažení, dekódování a sestavení indexu; `spojeni_ms` a `odjezdy_ms` čistý
+  výpočet; `historie_ms` a `statistiky_ms` čas od klepnutí v menu po vykreslení (včetně
+  přepnutí na Vše, resp. Celkem). Odjezdy trvají kolem 1 ms, jde hlavně o šum.
+- Měří se obvykle před commitem, takže sestavení ve sloupci `build` končí na `-dirty`
+  (hash je předchozí commit). To je v pořádku.
 
 Kontrola dat jízdního řádu:
 
