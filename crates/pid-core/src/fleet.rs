@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ride::Ride;
+use crate::ride::{Ride, RouteKind};
 
 /// Soubor `data/vozovy-park.json` sestavený `cargo xtask dist` z `data/vozovy-park.csv`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,25 +42,47 @@ pub struct FleetVehicle {
 /// Kód stavu „provozní“.
 pub const STATE_IN_SERVICE: &str = "zar";
 
-/// Který z vozů se stejným dopravcem a číslem předvolit (#40): provozní před ostatními,
-/// mezi nimi nejnovější. Shoda na prvním místě = žádný (lepší nic než špatný údaj).
-pub fn preferred(candidates: &[&FleetVehicle]) -> Option<usize> {
-    let key = |v: &FleetVehicle| (v.state == STATE_IN_SERVICE, v.year.unwrap_or(0));
-    let best = candidates.iter().map(|v| key(v)).max()?;
-    let mut top = candidates.iter().enumerate().filter(|(_, v)| key(v) == best).map(|(i, _)| i);
+/// Pasuje vůz k druhu jízdy (#48)? Data druh vozu nemají, ale SPZ mají jen autobusy:
+/// autobus ↔ se SPZ, tramvaj, trolejbus a metro ↔ bez SPZ; u jiných druhů `None` (nerozhoduje).
+fn fits_kind(v: &FleetVehicle, kind: RouteKind) -> Option<bool> {
+    let has_plate = !v.plate.trim().is_empty();
+    match kind {
+        RouteKind::Bus => Some(has_plate),
+        RouteKind::Tram | RouteKind::Trolleybus | RouteKind::Metro => Some(!has_plate),
+        _ => None,
+    }
+}
+
+/// Klíč předvolby: pasuje k druhu jízdy, provozní, rok výroby (větší = lepší).
+fn preference_key(v: &FleetVehicle, kind: RouteKind) -> (bool, bool, u16) {
+    (fits_kind(v, kind).unwrap_or(false), v.state == STATE_IN_SERVICE, v.year.unwrap_or(0))
+}
+
+/// Který z vozů se stejným dopravcem a číslem předvolit (#40, #48): pasující k druhu jízdy,
+/// pak provozní, pak nejnovější. Shoda na prvním místě = žádný (lepší nic než špatný údaj).
+pub fn preferred(candidates: &[&FleetVehicle], kind: RouteKind) -> Option<usize> {
+    let best = candidates.iter().map(|v| preference_key(v, kind)).max()?;
+    let mut top = candidates.iter().enumerate().filter(|(_, v)| preference_key(v, kind) == best).map(|(i, _)| i);
     let first = top.next();
     if top.next().is_some() { None } else { first }
+}
+
+/// Stejná SPZ bez ohledu na mezery a velikost písmen.
+pub fn same_plate(a: &str, b: &str) -> bool {
+    let norm = |p: &str| p.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_uppercase).collect::<String>();
+    norm(a) == norm(b)
 }
 
 /// Vozový park s indexy pro vyhledání vozu.
 pub struct Fleet {
     file: FleetFile,
-    /// `None` = víc vozů téhož dopravce s tímto číslem a žádný předvolený ([`preferred`]).
-    exact: HashMap<(String, String), Option<usize>>,
+    /// Všechny vozy téhož dopravce s tímto číslem (předvolba se počítá při hledání podle druhu jízdy).
+    exact: HashMap<(String, String), Vec<usize>>,
     /// `Some(i)` = číslo má jediný vůz, `None` = víc vozů (nejednoznačné).
     by_number: HashMap<String, Option<usize>>,
 }
 
+#[derive(Clone, Copy)]
 pub struct FoundVehicle<'a> {
     pub vehicle: &'a FleetVehicle,
     pub operator: &'a FleetOperator,
@@ -76,19 +98,17 @@ impl Fleet {
             groups.entry((op.gtfs_name.trim().to_string(), number.clone())).or_default().push(i);
             by_number.entry(number).and_modify(|e| *e = None).or_insert(Some(i));
         }
-        let exact = groups
-            .into_iter()
-            .map(|(key, idx)| {
-                let candidates: Vec<&FleetVehicle> = idx.iter().map(|&i| &file.vehicles[i]).collect();
-                (key, preferred(&candidates).map(|k| idx[k]))
-            })
-            .collect();
-        Fleet { file, exact, by_number }
+        Fleet { file, exact: groups, by_number }
     }
 
-    /// Dvojice (dopravce, číslo), u kterých se nepředvolí žádný vůz.
+    /// Dvojice (dopravce, číslo), u kterých se bez znalosti druhu jízdy nepředvolí žádný vůz.
     pub fn ambiguous(&self) -> Vec<(String, String)> {
-        let mut out: Vec<(String, String)> = self.exact.iter().filter(|(_, v)| v.is_none()).map(|(k, _)| k.clone()).collect();
+        let mut out: Vec<(String, String)> = self
+            .exact
+            .iter()
+            .filter(|(_, idx)| self.pick(idx, RouteKind::Other).is_none())
+            .map(|(k, _)| k.clone())
+            .collect();
         out.sort();
         out
     }
@@ -97,20 +117,58 @@ impl Fleet {
         &self.file.downloaded
     }
 
-    /// Vůz podle dopravce a čísla; jinak podle samotného čísla, je-li jednoznačné
-    /// (subdodávky: dopravce linky nemusí být majitel vozu).
-    pub fn find(&self, operator: &str, number: &str) -> Option<FoundVehicle<'_>> {
+    fn found(&self, i: usize) -> FoundVehicle<'_> {
+        let vehicle = &self.file.vehicles[i];
+        FoundVehicle { vehicle, operator: &self.file.operators[usize::from(vehicle.operator)] }
+    }
+
+    fn pick(&self, idx: &[usize], kind: RouteKind) -> Option<usize> {
+        let candidates: Vec<&FleetVehicle> = idx.iter().map(|&i| &self.file.vehicles[i]).collect();
+        preferred(&candidates, kind).map(|k| idx[k])
+    }
+
+    fn group(&self, operator: &str, number: &str) -> Option<&Vec<usize>> {
+        self.exact.get(&(operator.trim().to_string(), number.trim().to_string()))
+    }
+
+    /// Vůz podle dopravce a čísla (z víc vozů předvolený podle druhu jízdy); jinak podle
+    /// samotného čísla, je-li jednoznačné (subdodávky: dopravce linky nemusí být majitel vozu).
+    pub fn find(&self, operator: &str, number: &str, kind: RouteKind) -> Option<FoundVehicle<'_>> {
         let number = number.trim();
         if number.is_empty() {
             return None;
         }
         // Nejednoznačná dvojice dopravce + číslo už nehledá podle samotného čísla (to by bylo také nejednoznačné).
-        let i = match self.exact.get(&(operator.trim().to_string(), number.to_string())) {
-            Some(found) => (*found)?,
+        let i = match self.group(operator, number) {
+            Some(idx) => self.pick(idx, kind)?,
             None => self.by_number.get(number).copied().flatten()?,
         };
-        let vehicle = &self.file.vehicles[i];
-        Some(FoundVehicle { vehicle, operator: &self.file.operators[usize::from(vehicle.operator)] })
+        Some(self.found(i))
+    }
+
+    /// Všechny vozy téhož dopravce s tímto číslem v pořadí souboru (bez hledání podle samotného čísla).
+    pub fn candidates(&self, operator: &str, number: &str) -> Vec<FoundVehicle<'_>> {
+        self.group(operator, number).map(|idx| idx.iter().map(|&i| self.found(i)).collect()).unwrap_or_default()
+    }
+
+    /// Vůz z kandidátů podle uloženého typu, při shodném typu podle SPZ (#48).
+    fn identify<'a>(candidates: &[FoundVehicle<'a>], vehicle_type: &str, plate: &str) -> Option<FoundVehicle<'a>> {
+        let vehicle_type = vehicle_type.trim();
+        if vehicle_type.is_empty() {
+            return None;
+        }
+        let same_type: Vec<&FoundVehicle<'a>> = candidates.iter().filter(|c| c.vehicle.vehicle_type.trim() == vehicle_type).collect();
+        match same_type.as_slice() {
+            [one] => Some(**one),
+            [] => None,
+            many => many.iter().find(|c| same_plate(&c.vehicle.plate, plate)).map(|c| **c),
+        }
+    }
+
+    /// Vůz jízdy: podle uloženého typu a SPZ (výběr v úpravě jízdy), jinak předvolený.
+    pub fn for_ride(&self, ride: &Ride) -> Option<FoundVehicle<'_>> {
+        Self::identify(&self.candidates(&ride.operator, &ride.vehicle), &ride.vehicle_type, &ride.license_plate)
+            .or_else(|| self.find(&ride.operator, &ride.vehicle, ride.kind()))
     }
 }
 
@@ -176,7 +234,7 @@ pub fn vehicle_info(ride: &Ride, fleet: Option<&Fleet>) -> Option<VehicleInfo> {
         let stored = ride.vehicle_type.trim();
         return (!stored.is_empty()).then(|| VehicleInfo { vehicle_type: stored.to_string(), year: None, site_url: None });
     }
-    let found = fleet.and_then(|f| f.find(&ride.operator, &ride.vehicle));
+    let found = fleet.and_then(|f| f.for_ride(ride));
     let stored = ride.vehicle_type.trim();
     let vehicle_type = match (stored, &found) {
         ("", Some(f)) => f.vehicle.vehicle_type.clone(),
@@ -199,7 +257,7 @@ pub fn with_fleet_types(rides: &[Ride], fleet: Option<&Fleet>) -> Vec<Ride> {
         .map(|r| {
             let mut r = r.clone();
             if r.vehicle_type.trim().is_empty()
-                && let Some(found) = fleet.and_then(|f| f.find(&r.operator, &r.vehicle))
+                && let Some(found) = fleet.and_then(|f| f.find(&r.operator, &r.vehicle, r.kind()))
             {
                 r.vehicle_type = found.vehicle.vehicle_type.clone();
             }
@@ -211,6 +269,7 @@ pub fn with_fleet_types(rides: &[Ride], fleet: Option<&Fleet>) -> Vec<Ride> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ride::RouteKind;
     use crate::ride::tests::sample_ride;
 
     #[test]
@@ -275,20 +334,20 @@ mod tests {
     #[test]
     fn find_exact_operator_and_number() {
         let f = fleet();
-        let v = f.find(ARRIVA, "8775").unwrap();
+        let v = f.find(ARRIVA, "8775", RouteKind::Other).unwrap();
         assert_eq!(v.vehicle.vehicle_type, "Iveco Crossway LE CITY 12M NP");
         assert_eq!(v.operator.site_id, 89);
     }
 
     #[test]
     fn find_trims_inputs() {
-        assert!(fleet().find(" ARRIVA CITY a.s. ", " 8775 ").is_some());
+        assert!(fleet().find(" ARRIVA CITY a.s. ", " 8775 ", RouteKind::Other).is_some());
     }
 
     #[test]
     fn find_falls_back_to_unique_number() {
         let f = fleet();
-        let v = f.find("ČSAD Benešov s.r.o.", "7488").unwrap();
+        let v = f.find("ČSAD Benešov s.r.o.", "7488", RouteKind::Other).unwrap();
         assert_eq!(v.operator.gtfs_name, COMETT);
         assert_eq!(
             vehicle_url(v.operator, v.vehicle),
@@ -298,14 +357,14 @@ mod tests {
 
     #[test]
     fn find_ambiguous_number_without_operator_match_is_none() {
-        assert!(fleet().find("ČSAD Benešov s.r.o.", "8775").is_none());
+        assert!(fleet().find("ČSAD Benešov s.r.o.", "8775", RouteKind::Other).is_none());
     }
 
     #[test]
     fn find_unknown_or_empty_is_none() {
         let f = fleet();
-        assert!(f.find("", "").is_none());
-        assert!(f.find(ARRIVA, "1").is_none());
+        assert!(f.find("", "", RouteKind::Other).is_none());
+        assert!(f.find(ARRIVA, "1", RouteKind::Other).is_none());
     }
 
     #[test]
@@ -366,27 +425,27 @@ mod tests {
         // DPP 3031: provozní SOR před Karosou v dílnách, i kdyby byla Karosa novější.
         let a = veh("3031", "Karosa C 734", Some(2026), "dilny");
         let b = veh("3031", "SOR NS 12 electric", Some(2025), "zar");
-        assert_eq!(preferred(&[&a, &b]), Some(1));
+        assert_eq!(preferred(&[&a, &b], RouteKind::Other), Some(1));
         // Oba provozní: autobus 2011 před metrem 1989.
         let bus = veh("3674", "SOR NB 12", Some(2011), "zar");
         let metro = veh("3674", "81-71M", Some(1989), "zar");
-        assert_eq!(preferred(&[&metro, &bus]), Some(1));
-        assert_eq!(preferred(&[&bus]), Some(0));
+        assert_eq!(preferred(&[&metro, &bus], RouteKind::Other), Some(1));
+        assert_eq!(preferred(&[&bus], RouteKind::Other), Some(0));
     }
 
     #[test]
     fn tie_gives_nothing() {
         let a = veh("05", "Iveco Crossway", Some(2017), "zar");
         let b = veh("05", "Iveco Crossway", Some(2017), "zar");
-        assert_eq!(preferred(&[&a, &b]), None);
-        assert_eq!(preferred(&[]), None);
+        assert_eq!(preferred(&[&a, &b], RouteKind::Other), None);
+        assert_eq!(preferred(&[], RouteKind::Other), None);
     }
 
     #[test]
     fn without_state_falls_back_to_year() {
         let a = veh("109", "Ringhoffer", Some(1901), "");
         let b = veh("109", "SOR TNS 18", Some(2022), "");
-        assert_eq!(preferred(&[&a, &b]), Some(1));
+        assert_eq!(preferred(&[&a, &b], RouteKind::Other), Some(1));
     }
 
     #[test]
@@ -423,8 +482,8 @@ mod tests {
             veh("05", "Iveco Crossway", Some(2017), "zar"),
         ];
         let f = Fleet::new(f);
-        assert_eq!(f.find(DPP, "109").unwrap().vehicle.vehicle_type, "SOR TNS 18");
-        assert!(f.find(DPP, "05").is_none());
+        assert_eq!(f.find(DPP, "109", RouteKind::Other).unwrap().vehicle.vehicle_type, "SOR TNS 18");
+        assert!(f.find(DPP, "05", RouteKind::Other).is_none());
         assert_eq!(f.ambiguous(), vec![(DPP.to_string(), "05".to_string())]);
     }
 
@@ -437,5 +496,123 @@ mod tests {
         assert!(i.site_url.is_some());
         r.vehicle_type = "SOR NB 12".into();
         assert_eq!(vehicle_info(&r, Some(&fleet())).unwrap().year, Some(2017));
+    }
+
+    fn vp(number: &str, vehicle_type: &str, year: u16, plate: &str, state: &str, car_id: u32) -> FleetVehicle {
+        FleetVehicle {
+            operator: 0,
+            number: number.into(),
+            vehicle_type: vehicle_type.into(),
+            year: Some(year),
+            plate: plate.into(),
+            state: state.into(),
+            car_id: Some(car_id),
+        }
+    }
+
+    /// Skutečné skupiny z vozového parku 10. 12. 2026 (DPP a ARRIVA autobusy pod indexem 0).
+    fn groups() -> Fleet {
+        let mut f = file();
+        f.vehicles = vec![
+            vp("4117", "Iveco Streetway 12M", 2024, "1AD K300", "dilny", 1),
+            vp("4117", "Siemens M1A.1", 1998, "", "zar", 2),
+            vp("6892", "SOR NB 18", 2014, "4AK 7166", "zar", 3),
+            vp("6892", "ČKD Tatra T3", 1973, "", "dilny", 4),
+            vp("5002", "SOR NB 18", 2018, "7AC 3380", "zar", 5),
+            vp("5002", "Tatra T1", 1952, "", "muz", 6),
+            vp("04", "Iveco Crossway LE CITY 12M", 2017, "1TI 3954", "zar", 7),
+            vp("04", "Iveco Crossway LE CITY 12M", 2022, "2TE 2104", "zar", 8),
+            vp("9301", "Škoda 15T3", 2014, "", "zar", 9),
+        ];
+        Fleet::new(f)
+    }
+
+    fn kind_ride(vehicle: &str, route_type: Option<u16>, vehicle_type: &str, plate: &str) -> Ride {
+        let mut r = ride(DPP, vehicle, vehicle_type);
+        r.route_type = route_type;
+        r.license_plate = plate.into();
+        r
+    }
+
+    #[test]
+    fn bus_ride_prefers_vehicle_with_plate() {
+        let iveco = vp("4117", "Iveco Streetway 12M", 2024, "1AD K300", "dilny", 1);
+        let metro = vp("4117", "Siemens M1A.1", 1998, "", "zar", 2);
+        assert_eq!(preferred(&[&iveco, &metro], RouteKind::Bus), Some(0));
+        assert_eq!(preferred(&[&iveco, &metro], RouteKind::Other), Some(1));
+    }
+
+    #[test]
+    fn tram_ride_prefers_vehicle_without_plate() {
+        let sor = vp("6892", "SOR NB 18", 2014, "4AK 7166", "zar", 3);
+        let tatra = vp("6892", "ČKD Tatra T3", 1973, "", "dilny", 4);
+        assert_eq!(preferred(&[&sor, &tatra], RouteKind::Tram), Some(1));
+        assert_eq!(preferred(&[&sor, &tatra], RouteKind::Bus), Some(0));
+    }
+
+    #[test]
+    fn same_kind_falls_back_to_state_and_year() {
+        let ringhoffer = vp("109", "Ringhoffer série 108-121", 1901, "", "muz", 10);
+        let sor = vp("109", "SOR TNS 18", 2022, "", "zar", 11);
+        assert_eq!(preferred(&[&ringhoffer, &sor], RouteKind::Trolleybus), Some(1));
+    }
+
+    #[test]
+    fn find_uses_ride_kind() {
+        let f = groups();
+        assert_eq!(f.find(DPP, "4117", RouteKind::Bus).unwrap().vehicle.vehicle_type, "Iveco Streetway 12M");
+        assert_eq!(f.find(DPP, "6892", RouteKind::Tram).unwrap().vehicle.vehicle_type, "ČKD Tatra T3");
+    }
+
+    #[test]
+    fn for_ride_identifies_by_type_then_plate() {
+        let f = groups();
+        let t = "Iveco Crossway LE CITY 12M";
+        assert_eq!(f.for_ride(&kind_ride("04", Some(3), t, "1ti3954")).unwrap().vehicle.year, Some(2017));
+        assert_eq!(f.for_ride(&kind_ride("04", Some(3), t, "2TE 2104")).unwrap().vehicle.year, Some(2022));
+        // Bez SPZ rozhodne předvolba (novější).
+        assert_eq!(f.for_ride(&kind_ride("04", Some(3), t, "")).unwrap().vehicle.year, Some(2022));
+        assert!(same_plate("7ac3380", "7AC 3380"));
+        assert!(!same_plate("7AC 3380", "7AC 3381"));
+    }
+
+    #[test]
+    fn for_ride_picks_historic_vehicle() {
+        let f = groups();
+        let i = vehicle_info(&kind_ride("5002", Some(3), "Tatra T1", ""), Some(&f)).unwrap();
+        assert_eq!((i.vehicle_type.as_str(), i.year), ("Tatra T1", Some(1952)));
+        assert_eq!(i.site_url.as_deref(), Some("https://seznam-autobusu.cz/vuz/6"));
+        // Bez uloženého typu autobusová jízda dostane autobus.
+        let i = vehicle_info(&kind_ride("5002", Some(3), "", ""), Some(&f)).unwrap();
+        assert_eq!((i.vehicle_type.as_str(), i.year), ("SOR NB 18", Some(2018)));
+    }
+
+    #[test]
+    fn unknown_kind_behaves_like_before() {
+        let f = groups();
+        let i = vehicle_info(&kind_ride("4117", None, "", ""), Some(&f)).unwrap();
+        assert_eq!(i.vehicle_type, "Siemens M1A.1");
+    }
+
+    #[test]
+    fn stored_type_of_no_candidate_gets_no_year_but_link() {
+        let f = groups();
+        let i = vehicle_info(&kind_ride("5002", Some(3), "Neznámý typ", ""), Some(&f)).unwrap();
+        assert_eq!((i.vehicle_type.as_str(), i.year), ("Neznámý typ", None));
+        assert_eq!(i.site_url.as_deref(), Some("https://seznam-autobusu.cz/vuz/5"));
+    }
+
+    #[test]
+    fn candidates_lists_exact_group_only() {
+        assert_eq!(fleet().candidates(DPP, "8775").len(), 1);
+        assert!(fleet().candidates("ČSAD Benešov s.r.o.", "7488").is_empty());
+        assert_eq!(groups().candidates(DPP, " 5002 ").len(), 2);
+    }
+
+    #[test]
+    fn with_fleet_types_uses_ride_kind() {
+        let f = groups();
+        let out = with_fleet_types(&[kind_ride("6892", Some(0), "", "")], Some(&f));
+        assert_eq!(out[0].vehicle_type, "ČKD Tatra T3");
     }
 }

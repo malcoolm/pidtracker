@@ -183,7 +183,7 @@ pub fn known_type(rides: &[Ride], operator: &str, vehicle: &str) -> Option<Strin
 /// `keep_plate` = neprázdná SPZ jízdy je zadaná ručně a nepřepisuje se.
 pub fn fill_vehicle_details(ride: &mut Ride, fleet: Option<&Fleet>, all: &[Ride], keep_plate: bool) {
     let others: Vec<Ride> = all.iter().filter(|r| r.id != ride.id).cloned().collect();
-    let found = fleet.and_then(|f| f.find(&ride.operator, &ride.vehicle));
+    let found = fleet.and_then(|f| f.find(&ride.operator, &ride.vehicle, ride.kind()));
     ride.vehicle_type = found
         .as_ref()
         .map(|f| f.vehicle.vehicle_type.clone())
