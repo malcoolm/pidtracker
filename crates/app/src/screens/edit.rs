@@ -184,8 +184,16 @@ pub fn Edit(id: String) -> impl IntoView {
             }
         }
         r.updated_at = now_fixed();
+        state.history_focus.set(Some(r.id.clone()));
         state.save_ride(r);
         state.show_toast("Uloženo");
+        state.screen.set(Screen::History);
+    };
+
+    // Zpět na Historii, odscrollovanou na tuto jízdu (#49).
+    let id_back = id.clone();
+    let back = move |_| {
+        state.history_focus.set(Some(id_back.clone()));
         state.screen.set(Screen::History);
     };
 
@@ -273,7 +281,7 @@ pub fn Edit(id: String) -> impl IntoView {
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
             <div class="actions">
                 <button class="primary big" on:click=save>"Uložit"</button>
-                <button class="link" on:click=move |_| state.screen.set(Screen::History)>"Zpět"</button>
+                <button class="link" on:click=back>"Zpět"</button>
                 <button class="link danger" on:click=delete>
                     {move || if confirm_delete.get() { "Opravdu smazat? Klepněte znovu" } else { "Smazat jízdu" }}
                 </button>
@@ -287,6 +295,11 @@ pub fn Edit(id: String) -> impl IntoView {
 fn ReadOnly(ride: Ride) -> impl IntoView {
     let state = expect_context::<AppState>();
     let color = ride_color(&state, &ride);
+    let id = ride.id.clone();
+    let back = move |_| {
+        state.history_focus.set(Some(id.clone()));
+        state.screen.set(Screen::History);
+    };
     let fmt = |t: &DateTime<FixedOffset>| local(t).format("%-d. %-m. %Y %H:%M").to_string();
     view! {
         <section class="edit">
@@ -303,7 +316,7 @@ fn ReadOnly(ride: Ride) -> impl IntoView {
             {(!ride.operator.is_empty()).then(|| view! { <p>"Dopravce: " {ride.operator.clone()}</p> })}
             {(!ride.note.trim().is_empty()).then(|| view! { <p class="note-text">"Poznámka: " {ride.note.clone()}</p> })}
             <p class="muted">"Jízdy jiných osob nelze upravovat."</p>
-            <button class="link" on:click=move |_| state.screen.set(Screen::History)>"Zpět"</button>
+            <button class="link" on:click=back>"Zpět"</button>
         </section>
     }
 }

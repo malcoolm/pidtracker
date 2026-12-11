@@ -1,17 +1,33 @@
 //! Historie jízd seskupená po dnech, s filtrem osob.
 
+use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use pid_core::ride::Ride;
 
-use crate::components::{RideRow, day_label};
+use crate::components::{RideRow, day_label, ride_dom_id};
 use crate::state::AppState;
 use crate::season::{Vignette, XmasVignette};
 
 #[component]
 pub fn History() -> impl IntoView {
     let state = expect_context::<AppState>();
-    // None = všichni; výchozí jsou jízdy přihlášeného uživatele.
-    let filter = RwSignal::new(state.me.get_untracked().map(|me| me.to_lowercase()));
+    // None = všichni; výchozí jsou jízdy přihlášeného uživatele. Volba přežije úpravu jízdy (#49).
+    let initial = state
+        .history_filter
+        .get_untracked()
+        .unwrap_or_else(|| state.me.get_untracked().map(|me| me.to_lowercase()));
+    let filter = RwSignal::new(initial);
+    Effect::watch(move || filter.get(), move |f, _, _| state.history_filter.set(Some(f.clone())), false);
+
+    // Po návratu z úpravy zpět na upravenou jízdu, jinak zůstane nahoře u nejnovějších (#49).
+    if let Some(id) = state.history_focus.get_untracked() {
+        state.history_focus.set(None);
+        spawn_local(async move {
+            TimeoutFuture::new(50).await;
+            crate::util::scroll_into_view_center(&ride_dom_id(&id));
+        });
+    }
     let persons = move || {
         let mut p: Vec<String> = state.rides.with(|rs| rs.iter().map(|r| r.person.to_lowercase()).collect());
         if let Some(me) = state.me.get() {

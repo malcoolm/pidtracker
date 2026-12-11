@@ -42,6 +42,10 @@ pub fn App() -> impl IntoView {
         state.foreground.update(|n| *n += 1);
     });
 
+    // Nová obrazovka začíná nahoře, ne na posunu té předchozí (#49); Historie pak případně
+    // odscrolluje na upravenou jízdu.
+    Effect::watch(move || state.screen.get(), |_, _, _| crate::util::scroll_to_top(), false);
+
     let needs_setup = move || state.me.get().is_none();
 
     view! {

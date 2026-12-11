@@ -99,6 +99,11 @@ pub fn DataBanner() -> impl IntoView {
 }
 
 /// Řádek jízdy v seznamu.
+/// `id` řádku jízdy v Historii (cíl odscrollování po úpravě, #49).
+pub fn ride_dom_id(ride_id: &str) -> String {
+    format!("ride-{ride_id}")
+}
+
 #[component]
 pub fn RideRow(ride: Ride) -> impl IntoView {
     let state = expect_context::<AppState>();
@@ -140,7 +145,7 @@ pub fn RideRow(ride: Ride) -> impl IntoView {
     };
     let has_note = !ride.note.trim().is_empty();
     view! {
-        <button class="ride-row" on:click=move |_| state.screen.set(Screen::Edit(id.clone()))>
+        <button class="ride-row" id=ride_dom_id(&id) on:click=move |_| state.screen.set(Screen::Edit(id.clone()))>
             <RouteBadge name=ride.route_short_name.clone() color=color />
             <span class="ride-main">
                 <span class="ride-stops">{ride.board_stop_name.clone()} " → " {to}</span>

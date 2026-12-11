@@ -75,6 +75,10 @@ pub struct AppState {
     pub foreground: RwSignal<u32>,
     /// Menu (hamburger) je otevřené.
     pub menu_open: RwSignal<bool>,
+    /// Jízda, na kterou se má Historie po návratu z úpravy odscrollovat (#49).
+    pub history_focus: RwSignal<Option<String>>,
+    /// Filtr osob v Historii, zachovaný přes úpravu jízdy; `None` = ještě nezvolený (#49).
+    pub history_filter: RwSignal<Option<Option<String>>>,
     /// Mimořádnosti z posledního feedu (nebo uložené z minula).
     pub alerts: RwSignal<Vec<ServiceAlert>>,
     /// Feed už byl někdy získán (jinak „offline“ místo „žádné mimořádnosti“).
@@ -116,6 +120,8 @@ impl AppState {
             last_fix: RwSignal::new(ls_get(keys::LAST_FIX)),
             foreground: RwSignal::new(0),
             menu_open: RwSignal::new(false),
+            history_focus: RwSignal::new(None),
+            history_filter: RwSignal::new(None),
             alerts: RwSignal::new(crate::alerts::dedupe(ls_get(keys::ALERTS).unwrap_or_default())),
             alerts_known: RwSignal::new(ls_get_str(keys::ALERTS).is_some()),
             alert_banner: RwSignal::new(Vec::new()),
