@@ -1,6 +1,7 @@
 //! Scénáře testů v prohlížeči; každý odkazuje na kontrolní bod (`docs/testing-iphone.md`) nebo issue.
 
 use anyhow::{Result, bail};
+use chrono::NaiveDate;
 
 use super::{Ctx, Outcome, Scenario, seed};
 
@@ -19,6 +20,13 @@ pub fn all() -> Vec<(&'static str, Scenario)> {
         ("typ_vymazany", typ_vymazany),
         ("typ_bez_cisla", typ_bez_cisla),
         ("cislo_z_mezer", cislo_z_mezer),
+        ("statistiky_sklonovani", statistiky_sklonovani),
+        ("statistiky_km", statistiky_km),
+        ("vzhled_prepinac", vzhled_prepinac),
+        ("o_aplikaci_zdroje", o_aplikaci_zdroje),
+        ("snimek_vanoce", snimek_vanoce),
+        ("snimek_halloween", snimek_halloween),
+        ("snimek_stitek_linky", snimek_stitek_linky),
     ]
 }
 
@@ -185,4 +193,180 @@ fn cislo_z_mezer(ctx: &Ctx) -> Result<Outcome> {
     ctx.open_history(&seed::feature_rides(ctx.now, None))?;
     let row = row_text(ctx, "Anděl")?;
     Ok(if row.contains("vůz") { Outcome::Fail(format!("řádek obsahuje „vůz“: „{}“", row.trim())) } else { Outcome::Pass })
+}
+
+/// Je dnes sezónní vzhled (Vánoce, Halloween) při zapnutém přepínači a bez vynucení?
+pub fn season_today(today: NaiveDate) -> bool {
+    pid_core::season::effective_season(None, true, today).is_some()
+}
+
+/// Statistiky → období (Týden, Celkem…) a karta „Já“: (počet jízd, slovo, kilometry).
+fn my_kpis(ctx: &Ctx) -> Result<(String, String, String)> {
+    let v = ctx.safari.exec(
+        "const c = [...document.querySelectorAll('.stats-grid .card')].find(c => c.querySelector('h3').textContent === 'Já');
+         if (!c) return null;
+         const d = [...c.querySelectorAll('.kpis > div')];
+         return [d[0].querySelector('strong').textContent, d[0].querySelector('span').textContent, d[2].querySelector('strong').textContent];",
+    )?;
+    let a = v.as_array().filter(|a| a.len() == 3).ok_or_else(|| anyhow::anyhow!("karta „Já“ ve statistikách není"))?;
+    let s = |i: usize| a[i].as_str().unwrap_or_default().to_string();
+    Ok((s(0), s(1), s(2)))
+}
+
+/// Klepne a počká, až se karta „Já“ změní (přepočet období).
+fn stats_step(ctx: &Ctx, button: &str) -> Result<(String, String, String)> {
+    let before = my_kpis(ctx).ok();
+    ctx.click_text(button)?;
+    for _ in 0..30 {
+        let now = my_kpis(ctx)?;
+        if Some(&now) != before.as_ref() {
+            return Ok(now);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    my_kpis(ctx)
+}
+
+fn open_stats(ctx: &Ctx, km: bool) -> Result<()> {
+    let km = (km && ctx.has_timetable).then(seed::km_ride);
+    ctx.open_history(&seed::feature_rides(ctx.now, km))?;
+    ctx.menu("Statistiky")?;
+    ctx.wait("document.querySelector('.stats-grid .card')")?;
+    // Výchozí je souhrn „Oba“; testy čtou kartu přihlášeného uživatele.
+    ctx.click_text("Já")?;
+    ctx.wait("[...document.querySelectorAll('.stats-grid .card h3')].some(h => h.textContent === 'Já')")?;
+    Ok(())
+}
+
+/// S: skloňování „jízda / jízdy / jízd“ a R: „0 km“ v prázdném období.
+fn statistiky_sklonovani(ctx: &Ctx) -> Result<Outcome> {
+    open_stats(ctx, false)?;
+    // Týden: tento 1, minulý 3, před 2 týdny 0 (a „0 km“), před 3 týdny 2; celkem 6 (seed::feature_rides).
+    let steps = [
+        ("tento týden", "Týden", "1", "jízda"),
+        ("minulý týden", "‹", "3", "jízdy"),
+        ("před 2 týdny", "‹", "0", "jízd"),
+        ("před 3 týdny", "‹", "2", "jízdy"),
+        ("celkem", "Celkem", "6", "jízd"),
+    ];
+    let mut problems = Vec::new();
+    for (what, button, n, word) in steps {
+        let got = stats_step(ctx, button)?;
+        if got.0 != n || got.1 != word {
+            problems.push(format!("{what}: „{} {}“, čekáno „{n} {word}“", got.0, got.1));
+        }
+        if n == "0" && got.2 != "0 km" {
+            problems.push(format!("{what}: „{}“, čekáno „0 km“", got.2));
+        }
+    }
+    Ok(if problems.is_empty() { Outcome::Pass } else { Outcome::Fail(problems.join("; ")) })
+}
+
+/// „4,9 km“ / „12 km“ → kilometry.
+fn parse_km(label: &str) -> Option<f64> {
+    label.strip_suffix(" km")?.replace(['\u{a0}', ' '], "").replace(',', ".").parse().ok()
+}
+
+/// R: jízda 22 Malovanka → Národní třída má 3–7 km (jen s jízdním řádem).
+fn statistiky_km(ctx: &Ctx) -> Result<Outcome> {
+    if !ctx.has_timetable {
+        return Ok(Outcome::Skip("bez jízdního řádu (spusť s --fetch-gtfs)".into()));
+    }
+    open_stats(ctx, true)?;
+    let _ = stats_step(ctx, "Týden");
+    let (_, _, km) = stats_step(ctx, "‹")?;
+    Ok(match parse_km(&km) {
+        Some(v) if (3.0..=7.0).contains(&v) => Outcome::Pass,
+        _ => Outcome::Fail(format!("minulý týden „{km}“, čekáno 3–7 km (22 Malovanka → Národní třída)")),
+    })
+}
+
+const SEASON_CHECKBOX: &str = "[...document.querySelectorAll('label.check')].find(l => l.textContent.includes('Sezónní vzhled')).querySelector('input')";
+const SEASON_OFF: &str = "!document.documentElement.classList.contains('vanoce') && !document.documentElement.classList.contains('halloween') && !document.querySelector('.snow')";
+
+/// Y: odškrtnutí sezónního vzhledu se uloží a vydrží obnovení; v sezóně se vzhled hned vypne a vrátí.
+fn vzhled_prepinac(ctx: &Ctx) -> Result<Outcome> {
+    let in_season = season_today(ctx.now.date_naive());
+    ctx.open("")?;
+    ctx.menu("Nastavení")?;
+    ctx.wait(SEASON_CHECKBOX)?;
+    if ctx.safari.exec(&format!("return {SEASON_CHECKBOX}.checked"))?.as_bool() != Some(true) {
+        ctx.safari.exec(&format!("{SEASON_CHECKBOX}.click();"))?;
+    }
+    if in_season && ctx.wait(&format!("!({SEASON_OFF})")).is_err() {
+        return Ok(Outcome::Fail("v sezóně se zapnutým přepínačem není sezónní vzhled".into()));
+    }
+    ctx.safari.exec(&format!("{SEASON_CHECKBOX}.click();"))?;
+    if in_season && ctx.wait(SEASON_OFF).is_err() {
+        return Ok(Outcome::Fail("po odškrtnutí zůstal sezónní vzhled (třída nebo sníh)".into()));
+    }
+    ctx.open("")?;
+    ctx.menu("Nastavení")?;
+    ctx.wait(SEASON_CHECKBOX)?;
+    if ctx.safari.exec(&format!("return {SEASON_CHECKBOX}.checked"))?.as_bool() != Some(false) {
+        return Ok(Outcome::Fail("po obnovení stránky je přepínač zase zaškrtnutý".into()));
+    }
+    if in_season && ctx.safari.exec(&format!("return {SEASON_OFF}"))?.as_bool() != Some(true) {
+        return Ok(Outcome::Fail("po obnovení stránky se sezónní vzhled vrátil".into()));
+    }
+    ctx.safari.exec(&format!("{SEASON_CHECKBOX}.click();"))?;
+    if in_season && ctx.wait(&format!("!({SEASON_OFF})")).is_err() {
+        return Ok(Outcome::Fail("po zaškrtnutí se sezónní vzhled nevrátil".into()));
+    }
+    Ok(if in_season {
+        Outcome::Pass
+    } else {
+        Outcome::Skip("uložení přepínače prošlo; okamžité vypnutí vzhledu jde ověřit jen v sezóně".into())
+    })
+}
+
+/// AB: Nastavení → O aplikaci uvádí zdroje dat a písma s licencemi.
+fn o_aplikaci_zdroje(ctx: &Ctx) -> Result<Outcome> {
+    ctx.open("")?;
+    ctx.menu("Nastavení")?;
+    ctx.wait("document.body.textContent.includes('Zdroje dat')")?;
+    let text = ctx.js_text("return document.querySelector('main.app').textContent")?;
+    let missing: Vec<_> =
+        ["Zdroje dat", "CC BY 4.0", "Golemio", "Písma", "Fira Sans", "OFL", "Apache 2.0"].into_iter().filter(|t| !text.contains(t)).collect();
+    Ok(if missing.is_empty() { Outcome::Pass } else { Outcome::Fail(format!("chybí: {}", missing.join(", "))) })
+}
+
+/// Historie s připravenými jízdami ve vzhledu podle dotazu a snímek k posouzení.
+fn history_shot(ctx: &Ctx, query: &str, name: &str, checkpoint: &str) -> Result<Outcome> {
+    ctx.open_history(&seed::history_rides(ctx.now))?;
+    ctx.open(query)?;
+    ctx.menu("Historie")?;
+    ctx.wait("document.querySelector('.history .ride-row')")?;
+    // Sníh a písma se dokreslují animací; krátká pauza před snímkem.
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    ctx.review(name, checkpoint)?;
+    Ok(Outcome::Pass)
+}
+
+/// I, J, L: vánoční vzhled (vynucený `?vanoce=1`).
+fn snimek_vanoce(ctx: &Ctx) -> Result<Outcome> {
+    history_shot(ctx, "?vanoce=1", "vanoce", "I, J, L – vánoční barvy (krémové pozadí, červená a zelená), vánoční písmo na nadpisu, \
+        v liště a na štítcích, časy a zastávky v běžném písmu; za obsahem padá sníh; vpravo u nadpisu Historie malý obrázek s dárky.")
+}
+
+/// Halloween (vynucený `?halloween=1`).
+fn snimek_halloween(ctx: &Ctx) -> Result<Outcome> {
+    history_shot(ctx, "?halloween=1", "halloween", "I – `?halloween=1`: tmavý halloweenský vzhled, pavouk, 🎃; bez sněhu a bez vánočních obrázků.")
+}
+
+/// M: číslo linky uprostřed štítku (běžný vzhled).
+fn snimek_stitek_linky(ctx: &Ctx) -> Result<Outcome> {
+    history_shot(ctx, "", "stitek-linky", "M – v Historii je číslo linky (22) ve štítku vodorovně i svisle uprostřed.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    #[test]
+    fn season_part_skipped_out_of_season() {
+        assert!(season_today(NaiveDate::from_ymd_opt(2026, 12, 11).unwrap()));
+        assert!(!season_today(NaiveDate::from_ymd_opt(2026, 3, 1).unwrap()));
+    }
 }

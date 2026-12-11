@@ -9,6 +9,12 @@ pub const ME: &str = "tester@example.com";
 /// Název DPP v jízdním řádu PID (převod na vozový park přes `data/vozovy-park-dopravci.csv`).
 pub const DPP: &str = "Dopravní podnik hl. m. Prahy, akciová společnost";
 
+/// Tramvaj 22 Malovanka (nástupiště A) → Národní třída (A) v jízdním řádu PID, asi 5 km
+/// (GTFS `routes.txt` / `stops.txt`, ověřeno na spoji 22 z 11. 12. 2026).
+pub fn km_ride() -> KmRide {
+    KmRide { route_id: "L22".into(), board_stop_id: "U362Z1P".into(), alight_stop_id: "U539Z1P".into() }
+}
+
 /// Jízda tramvají 22 Malovanka → Národní třída s GTFS id z jízdního řádu PID (kilometry, R).
 pub struct KmRide {
     pub route_id: String,

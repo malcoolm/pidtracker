@@ -3,9 +3,6 @@
 //! Aplikace se sestaví do `dist/`, obslouží vestavěným serverem na volném portu a Safari přes
 //! `safaridriver` projde scénáře nad připravenými daty (bez přihlášení, bez Google tabulky).
 
-// Dočasně, dokud scénáře z Task 4 a 5 nepoužijí snímky, přeskočení a KmRide (#50).
-#![allow(dead_code)]
-
 pub mod scenarios;
 pub mod seed;
 
