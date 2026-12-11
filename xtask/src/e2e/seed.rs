@@ -69,28 +69,54 @@ pub fn history_rides(now: DateTime<FixedOffset>) -> Vec<Ride> {
         .collect()
 }
 
-/// Jízdy pro úpravu jízdy a typ vozu (AA, AC) a statistiky (R, S):
-/// - tento týden přesně 1 jízda (`v3031`, DPP autobus 3031);
-/// - minulý týden (před 7 dny) 3 jízdy: `tatra` (bez čísla, ruční typ), `spaces` (číslo z mezer)
+/// Začátek ISO týdne `now` (pondělí 0:00) v pražském čase: statistiky aplikace počítají týdny
+/// v Praze, proto se jízdy kotví k němu, ne k „před 7 dny“ (pondělí po půlnoci, změna času).
+fn prague_week_start(now: DateTime<FixedOffset>) -> DateTime<FixedOffset> {
+    use chrono::{Datelike, TimeZone};
+    let d = now.with_timezone(&pid_core::time::TZ).date_naive();
+    let monday = d - Duration::days(i64::from(d.weekday().num_days_from_monday()));
+    pid_core::time::TZ
+        .from_local_datetime(&monday.and_hms_opt(0, 0, 0).expect("platný čas"))
+        .earliest()
+        .expect("pondělní půlnoc existuje")
+        .fixed_offset()
+}
+
+/// Středa 12:00 (pražský čas) týdne o `weeks` zpět, minus `hours` hodin.
+fn past_week(week_start: DateTime<FixedOffset>, weeks: i64, hours: i64) -> DateTime<FixedOffset> {
+    use chrono::TimeZone;
+    let wed = (week_start.with_timezone(&pid_core::time::TZ).date_naive()) - Duration::days(7 * weeks) + Duration::days(2);
+    pid_core::time::TZ
+        .from_local_datetime(&wed.and_hms_opt(12, 0, 0).expect("platný čas"))
+        .earliest()
+        .expect("poledne existuje")
+        .fixed_offset()
+        - Duration::hours(hours)
+}
+
+/// Jízdy pro úpravu jízdy a typ vozu (AA, AC) a statistiky (R, S), týdny v pražském čase:
+/// - tento týden přesně 1 jízda (`v3031`, DPP autobus 3031), mezi začátkem týdne a `now`;
+/// - minulý týden (středa) 3 jízdy: `tatra` (bez čísla, ruční typ), `spaces` (číslo z mezer)
 ///   a `km` (s `km_ride` skutečná 22 Malovanka → Národní třída, jinak běžná jízda);
-/// - před 21 dny 2 další jízdy, celkem tedy 6; před 28 dny a dřív nic (prázdný týden, „0 km“).
+/// - před 3 týdny 2 další jízdy, celkem tedy 6; před 2 týdny a před 4+ týdny nic („0 km“).
 pub fn feature_rides(now: DateTime<FixedOffset>, km_ride: Option<KmRide>) -> Vec<Ride> {
-    let week_ago = now - Duration::days(7);
-    let mut v3031 = ride("v3031", now - Duration::minutes(30), "Dejvická", "Bořislavka", "107", 3);
+    let week_start = prague_week_start(now);
+    let this_week = week_start + (now - week_start) / 2;
+    let mut v3031 = ride("v3031", this_week, "Dejvická", "Bořislavka", "107", 3);
     v3031.vehicle = "3031".into();
     v3031.operator = DPP.into();
-    let mut tatra = ride("tatra", week_ago, "Palmovka", "Florenc", "8", 0);
+    let mut tatra = ride("tatra", past_week(week_start, 1, 0), "Palmovka", "Florenc", "8", 0);
     tatra.vehicle_type = "Tatra T3".into();
-    let mut spaces = ride("spaces", week_ago - Duration::hours(1), "Anděl", "Smíchovské nádraží", "12", 0);
+    let mut spaces = ride("spaces", past_week(week_start, 1, 1), "Anděl", "Smíchovské nádraží", "12", 0);
     spaces.vehicle = "   ".into();
-    let mut km = ride("km", week_ago - Duration::hours(2), "Malovanka", "Národní třída", "22", 0);
+    let mut km = ride("km", past_week(week_start, 1, 2), "Malovanka", "Národní třída", "22", 0);
     if let Some(k) = km_ride {
         km.route_id = k.route_id;
         km.board_stop_id = k.board_stop_id;
         km.alight_stop_id = Some(k.alight_stop_id);
     }
-    let older1 = ride("old1", now - Duration::days(21), "Můstek", "Muzeum", "A", 1);
-    let older2 = ride("old2", now - Duration::days(21) - Duration::hours(1), "Karlovo náměstí", "Lazarská", "22", 0);
+    let older1 = ride("old1", past_week(week_start, 3, 0), "Můstek", "Muzeum", "A", 1);
+    let older2 = ride("old2", past_week(week_start, 3, 1), "Karlovo náměstí", "Lazarská", "22", 0);
     vec![v3031, tatra, spaces, km, older1, older2]
 }
 
@@ -155,5 +181,37 @@ mod tests {
         let s = seed_script(ME, &[]);
         assert!(s.contains("'rides'") && s.contains("'outbox'") && s.contains("keyPath"));
         assert!(s.contains("pt.me"));
+    }
+
+    /// Týden jízdy (ISO, v pražském čase jako statistiky aplikace) relativně k týdnu `now`.
+    fn week_offset(now: DateTime<FixedOffset>, r: &Ride) -> i64 {
+        use chrono::Datelike;
+        let monday = |t: DateTime<FixedOffset>| {
+            let d = t.with_timezone(&pid_core::time::TZ).date_naive();
+            d - chrono::Duration::days(i64::from(d.weekday().num_days_from_monday()))
+        };
+        (monday(r.board_time) - monday(now)).num_days() / 7
+    }
+
+    #[test]
+    fn feature_rides_weeks_stable_on_monday_after_midnight_and_dst() {
+        // Pondělí 0:30 Praha (zimní čas) a týden po přechodu na letní čas.
+        for now in [
+            chrono::FixedOffset::east_opt(3600).unwrap().with_ymd_and_hms(2026, 12, 14, 0, 30, 0).unwrap(),
+            chrono::FixedOffset::east_opt(7200).unwrap().with_ymd_and_hms(2027, 4, 5, 0, 10, 0).unwrap(),
+            chrono::FixedOffset::east_opt(0).unwrap().with_ymd_and_hms(2026, 12, 13, 23, 40, 0).unwrap(),
+        ] {
+            let r = feature_rides(now, Some(km_ride()));
+            let weeks: Vec<(String, i64)> = r.iter().map(|x| (x.id.clone(), week_offset(now, x))).collect();
+            let w = |id: &str| weeks.iter().find(|(i, _)| i == id).unwrap().1;
+            assert_eq!(w("v3031"), 0, "{now}: {weeks:?}");
+            for id in ["tatra", "spaces", "km"] {
+                assert_eq!(w(id), -1, "{now} {id}: {weeks:?}");
+            }
+            for id in ["old1", "old2"] {
+                assert_eq!(w(id), -3, "{now} {id}: {weeks:?}");
+            }
+            assert!(r.iter().all(|x| x.board_time <= now), "{now}: jízda v budoucnu");
+        }
     }
 }

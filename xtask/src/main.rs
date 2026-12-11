@@ -77,10 +77,10 @@ enum Cmd {
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
-        Cmd::Dist { public_url, gtfs, fetch_gtfs, no_data } => dist(&public_url, data_source(gtfs, fetch_gtfs, no_data)?),
+        Cmd::Dist { public_url, gtfs, fetch_gtfs, no_data } => dist(&public_url, data_source(gtfs, fetch_gtfs, no_data)?, true),
         Cmd::Serve => serve(),
         Cmd::Preview { gtfs, fetch_gtfs, no_data } => {
-            dist("/", data_source(gtfs, fetch_gtfs, no_data)?)?;
+            dist("/", data_source(gtfs, fetch_gtfs, no_data)?, true)?;
             let listener = std::net::TcpListener::bind(preview::PREVIEW_ADDR)
                 .with_context(|| format!("port {} je obsazený", preview::PREVIEW_ADDR))?;
             println!("\nnáhled: http://{}/  (ukončení Ctrl+C)", preview::PREVIEW_ADDR);
@@ -89,7 +89,8 @@ fn main() -> Result<()> {
         Cmd::E2e { gtfs, fetch_gtfs, no_data } => {
             let data = if gtfs.is_none() && !fetch_gtfs { DataSource::None } else { data_source(gtfs, fetch_gtfs, no_data)? };
             let has_timetable = !matches!(data, DataSource::None);
-            dist("/", data)?;
+            // Bez Google Client ID: testy nesmí spustit přihlášení Googlem (#50).
+            dist("/", data, false)?;
             let root = root();
             e2e::run(&root, &root.join("dist"), has_timetable)
         }
@@ -220,7 +221,7 @@ fn serve() -> Result<()> {
     let root = root();
     let mut trunk = Command::new("trunk");
     trunk.arg("serve").current_dir(root.join("crates/app"));
-    if let Some(id) = client_id_for(&root) {
+    if let Some(id) = client_id_for(&root, true) {
         trunk.env("PIDTRACKER_GOOGLE_CLIENT_ID", id);
     }
     let status = trunk.status().context("spuštění trunk (nainstaluj: cargo install trunk --locked)")?;
@@ -241,6 +242,11 @@ fn google_client_id(env: Option<String>, file: Option<String>) -> Option<String>
     })
 }
 
+/// Client ID pro sestavení: bez přihlášení (testy v prohlížeči) nikdy, jinak proměnná, pak soubor.
+fn build_client_id(with_login: bool, env: Option<String>, file: Option<String>) -> Option<String> {
+    with_login.then(|| google_client_id(env, file)).flatten()
+}
+
 /// Text souboru v UTF-8 (i s BOM) nebo UTF-16 s BOM (PowerShell `>`); BOM se odstraní.
 fn decode_text(bytes: &[u8]) -> Option<String> {
     match bytes {
@@ -252,8 +258,12 @@ fn decode_text(bytes: &[u8]) -> Option<String> {
 }
 
 /// Client ID pro sestavení aplikace; bez něj upozorní, že přihlášení Googlem nepůjde.
-fn client_id_for(root: &Path) -> Option<String> {
-    let id = google_client_id(
+fn client_id_for(root: &Path, with_login: bool) -> Option<String> {
+    if !with_login {
+        return None;
+    }
+    let id = build_client_id(
+        with_login,
         std::env::var("PIDTRACKER_GOOGLE_CLIENT_ID").ok(),
         std::fs::read(root.join(CLIENT_ID_FILE)).ok().and_then(|b| {
             let text = decode_text(&b);
@@ -269,7 +279,8 @@ fn client_id_for(root: &Path) -> Option<String> {
     id
 }
 
-fn dist(public_url: &str, data: DataSource) -> Result<()> {
+/// Sestaví `dist/`; `with_login` = s Google Client ID (bez něj aplikace přihlášení nezkouší).
+fn dist(public_url: &str, data: DataSource, with_login: bool) -> Result<()> {
     let root = root();
     let dist = root.join("dist");
     let now = Utc::now();
@@ -283,9 +294,10 @@ fn dist(public_url: &str, data: DataSource) -> Result<()> {
         .current_dir(root.join("crates/app"))
         .env("PIDTRACKER_BUILD_ID", &build_id)
         .env("PIDTRACKER_BUILT_AT", &built_at);
-    if let Some(id) = client_id_for(&root) {
-        trunk.env("PIDTRACKER_GOOGLE_CLIENT_ID", id);
-    }
+    match client_id_for(&root, with_login) {
+        Some(id) => trunk.env("PIDTRACKER_GOOGLE_CLIENT_ID", id),
+        None => trunk.env_remove("PIDTRACKER_GOOGLE_CLIENT_ID"),
+    };
     let status = trunk
         .status()
         .context("spuštění trunk (nainstaluj: cargo install trunk --locked)")?;
@@ -471,5 +483,12 @@ mod tests {
         let bom = [&[0xEF, 0xBB, 0xBF][..], b"id.apps\n"].concat();
         assert_eq!(google_client_id(None, decode_text(&bom)).as_deref(), Some("id.apps"));
         assert_eq!(decode_text(b"id.apps").as_deref(), Some("id.apps"));
+    }
+
+    #[test]
+    fn e2e_build_has_no_google_client_id() {
+        // Testy v prohlížeči nesmí spustit přihlášení Googlem, i když je Client ID nastavené (#50).
+        assert_eq!(build_client_id(false, Some("env-id".into()), Some("file-id".into())), None);
+        assert_eq!(build_client_id(true, Some("env-id".into()), None).as_deref(), Some("env-id"));
     }
 }

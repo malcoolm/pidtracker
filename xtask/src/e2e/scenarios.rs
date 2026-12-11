@@ -262,9 +262,14 @@ fn statistiky_sklonovani(ctx: &Ctx) -> Result<Outcome> {
     Ok(if problems.is_empty() { Outcome::Pass } else { Outcome::Fail(problems.join("; ")) })
 }
 
-/// „4,9 km“ / „12 km“ → kilometry.
-fn parse_km(label: &str) -> Option<f64> {
-    label.strip_suffix(" km")?.replace(['\u{a0}', ' '], "").replace(',', ".").parse().ok()
+/// „4,9 km“ / „12 km“ → kilometry; pod 10 km musí být desetinná čárka (R).
+pub fn check_km_label(label: &str) -> Result<f64, String> {
+    let num = label.strip_suffix(" km").ok_or_else(|| format!("„{label}“ nekončí „ km“"))?;
+    let v: f64 = num.replace(['\u{a0}', ' '], "").replace(',', ".").parse().map_err(|_| format!("„{label}“ není číslo"))?;
+    if v < 10.0 && !num.contains(',') {
+        return Err(format!("„{label}“: pod 10 km chybí desetinná čárka"));
+    }
+    Ok(v)
 }
 
 /// R: jízda 22 Malovanka → Národní třída má 3–7 km (jen s jízdním řádem).
@@ -275,9 +280,10 @@ fn statistiky_km(ctx: &Ctx) -> Result<Outcome> {
     open_stats(ctx, true)?;
     let _ = stats_step(ctx, "Týden");
     let (_, _, km) = stats_step(ctx, "‹")?;
-    Ok(match parse_km(&km) {
-        Some(v) if (3.0..=7.0).contains(&v) => Outcome::Pass,
-        _ => Outcome::Fail(format!("minulý týden „{km}“, čekáno 3–7 km (22 Malovanka → Národní třída)")),
+    Ok(match check_km_label(&km) {
+        Ok(v) if (3.0..=7.0).contains(&v) => Outcome::Pass,
+        Ok(_) => Outcome::Fail(format!("minulý týden „{km}“, čekáno 3–7 km (22 Malovanka → Národní třída)")),
+        Err(e) => Outcome::Fail(e),
     })
 }
 
@@ -368,5 +374,13 @@ mod tests {
     fn season_part_skipped_out_of_season() {
         assert!(season_today(NaiveDate::from_ymd_opt(2026, 12, 11).unwrap()));
         assert!(!season_today(NaiveDate::from_ymd_opt(2026, 3, 1).unwrap()));
+    }
+
+    #[test]
+    fn km_label_needs_decimal_comma_below_10() {
+        assert_eq!(check_km_label("4,9 km"), Ok(4.9));
+        assert_eq!(check_km_label("12 km"), Ok(12.0));
+        assert!(check_km_label("4.9 km").is_err());
+        assert!(check_km_label("5 km").is_err());
     }
 }
