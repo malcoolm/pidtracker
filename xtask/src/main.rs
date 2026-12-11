@@ -1,5 +1,7 @@
 //! Build úlohy: `cargo xtask dist`.
 
+#[expect(dead_code, reason = "spouští cargo xtask e2e (#50, další commit)")]
+mod e2e;
 mod fleet;
 mod preview;
 mod webdriver;
