@@ -35,9 +35,10 @@ právě toho vozu.
    - Ukazuje všechny takové vozy, i historické a odstavené. Nahoře jsou vozy pasující k druhu
      jízdy, dál podle pořadí z bodu 1.
    - Řádek obsahuje typ, rok a stav, např. „SOR NB 18 (2018) · provozní“. Když se typ ve skupině
-     opakuje, přidá se SPZ: „Iveco Crossway LE CITY 12M (2022) · 2TE 2104 · provozní“. Stavy
-     jsou provozní (`zar`), v dílnách (`dilny`), odstavený (`doco`) a historický (`muz`).
-     Neznámý kód se ukáže tak, jak je.
+     opakuje, přidá se SPZ: „Iveco Crossway LE CITY 12M (2022) · 2TE 2104 · provozní“. Popisky
+     stavů jsou převzaté z legendy webu (ověřeno ve stažených stránkách): `zar` provozní,
+     `dilny` v dílnách/v opravě, `doco` dočasně odstaven, `ods` dlouhodobě odstaven, `muz`
+     historický/muzejní a další (viz plán). Neznámý kód se ukáže tak, jak je.
    - Vybraný je vůz určený typem a SPZ z formuláře, jinak předvolený vůz.
 3. **Výběr vyplní pole Typ vozu a SPZ** ve formuláři (varianta 1, zvolena uživatelem), a to včetně
    prázdné SPZ u vozů bez SPZ. Uloží se jako ruční hodnoty. Výběr má přednost před doplňováním
@@ -78,7 +79,6 @@ právě toho vozu.
 - Tvar API ve `fleet.rs`: `find` s druhem jízdy, seznam kandidátů pro nabídku. Dnešní mapa
   `exact` může držet seznam indexů místo předvoleného vozu.
 - `ambiguous()` pro výpis v `cargo xtask vozovy-park` počítá bez druhu jízdy (neznámý druh).
-- Ověřit popisky stavů podle legendy webu v uložených stránkách (hlavně `doco`).
 - Vzhled nabídky (`<select>` v duchu ostatních polí formuláře).
 - Testy: předvolba podle druhu (4117 autobus vs. metro, 6892 tramvaj vs. autobus, 109 shoda),
   určení vozu podle typu a SPZ, výběr historického vozu bez SPZ při současné změně čísla,
