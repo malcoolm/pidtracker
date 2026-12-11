@@ -114,7 +114,9 @@ pub fn precache_list(dist: &Path) -> Result<Vec<String>> {
             } else {
                 let rel = path.strip_prefix(base)?.to_string_lossy().replace('\\', "/");
                 let hidden = rel.split('/').any(|part| part.starts_with('.'));
-                if !hidden && rel != "sw.js" && rel != "version.json" && !rel.starts_with("data/") {
+                // Vozový park patří k sestavení (cache aplikace se s novou verzí maže, #40); jízdní řády ne.
+                let data = rel.starts_with("data/") && rel != crate::fleet::DIST_FILE;
+                if !hidden && rel != "sw.js" && rel != "version.json" && !data {
                     out.push(rel);
                 }
             }
@@ -298,6 +300,7 @@ mod tests {
             "version.json",
             "data/manifest.json",
             "data/timetable-x.pidt",
+            "data/vozovy-park.json",
             ".trunk-lock",
         ] {
             let p = dir.join(f);
@@ -312,6 +315,7 @@ mod tests {
                 "./",
                 "app-1.js",
                 "app-1_bg.wasm",
+                "data/vozovy-park.json",
                 "icons/icon-192.png",
                 "index.html",
                 "manifest.webmanifest",

@@ -73,6 +73,19 @@ pub fn sleep_interruptible(d: std::time::Duration, stop: &std::sync::atomic::Ato
     }
 }
 
+/// „Stav k“ (`YYYY-MM-DD`, čas PID): datum nejstarší stránky použité z cache, jinak dnešek.
+pub fn downloaded_date(oldest_page: Option<std::time::SystemTime>, now: std::time::SystemTime) -> String {
+    let t: chrono::DateTime<chrono::Utc> = oldest_page.map_or(now, |p| p.min(now)).into();
+    t.with_timezone(&pid_core::time::TZ).format("%Y-%m-%d").to_string()
+}
+
+/// Zápis přes dočasný soubor vedle cíle a přejmenování: přerušený běh nenechá polovičatý soubor.
+pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
+    let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
+    std::fs::write(&tmp, contents).with_context(|| format!("zápis {}", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("přejmenování na {}", path.display()))
+}
+
 pub fn cache_is_fresh(modified: std::time::SystemTime, now: std::time::SystemTime) -> bool {
     now.duration_since(modified).map_or(true, |age| age <= CACHE_MAX_AGE)
 }
@@ -127,16 +140,20 @@ pub fn run(root: &Path, fresh: bool) -> Result<()> {
         .context("nastavení obsluhy Ctrl+C")?;
     let mut dl = Downloader { safari: None, last: None };
     let mut pages = Vec::new();
+    // Nejstarší stránka použitá z cache určuje „stav k“.
+    let mut oldest_page: Option<std::time::SystemTime> = None;
     for op in &operators {
         let mut op_pages = Vec::new();
         for n in 1.. {
             check_page_limit(n)?;
             let file = cache.join(format!("{}-{n}.html", op.site_id));
-            let cached = !fresh
-                && std::fs::metadata(&file)
-                    .and_then(|m| m.modified())
-                    .is_ok_and(|m| cache_is_fresh(m, std::time::SystemTime::now()));
+            let modified = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+            let cached = !fresh && modified.is_some_and(|m| cache_is_fresh(m, std::time::SystemTime::now()));
             let html = if cached {
+                oldest_page = match (oldest_page, modified) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
                 std::fs::read_to_string(&file)?
             } else {
                 println!("stahuji {} – strana {n}", op.gtfs_name);
@@ -176,10 +193,17 @@ pub fn run(root: &Path, fresh: bool) -> Result<()> {
     let csv_path = root.join(FLEET_CSV);
     let previous = std::fs::read_to_string(&csv_path).ok();
     data::check_not_worse(&rows, previous.as_deref())?;
-    std::fs::write(&csv_path, data::write_csv(&rows))?;
-    let today = chrono::Utc::now().with_timezone(&pid_core::time::TZ).format("%Y-%m-%d").to_string();
-    std::fs::write(root.join(FLEET_META), format!("{{\n  \"stazeno\": \"{today}\"\n}}\n"))?;
-    println!("\nzapsáno {} ({} vozů, stav k {today})", FLEET_CSV, rows.len());
+    write_atomic(&csv_path, &data::write_csv(&rows))?;
+    let date = downloaded_date(oldest_page, std::time::SystemTime::now());
+    write_atomic(&root.join(FLEET_META), &format!("{{\n  \"stazeno\": \"{date}\"\n}}\n"))?;
+    println!("\nzapsáno {} ({} vozů, stav k {date})", FLEET_CSV, rows.len());
+    let ambiguous = pid_core::fleet::Fleet::new(data::to_fleet_file(&rows, &operators, &date)).ambiguous();
+    if !ambiguous.is_empty() {
+        println!("\nnejednoznačná čísla (aplikace nepředvolí vůz, #48):");
+        for (op, number) in &ambiguous {
+            println!("  {number:>8}  {op}");
+        }
+    }
     Ok(())
 }
 
@@ -264,5 +288,29 @@ mod interrupt_tests {
         assert!(sleep_interruptible(Duration::from_secs(30), &stop).is_err());
         assert!(t.elapsed() < Duration::from_secs(2));
         assert!(sleep_interruptible(Duration::from_millis(10), &AtomicBool::new(false)).is_ok());
+    }
+
+    #[test]
+    fn downloaded_date_is_oldest_cached_page() {
+        use std::time::{Duration, SystemTime};
+        // 2026-12-11 08:00 UTC a 2026-12-10 13:21 UTC
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_796_976_000);
+        let page = SystemTime::UNIX_EPOCH + Duration::from_secs(1_796_908_860);
+        assert_eq!(downloaded_date(Some(page), now), "2026-12-10");
+        assert_eq!(downloaded_date(None, now), "2026-12-11");
+    }
+
+    #[test]
+    fn write_atomic_replaces_file_and_leaves_no_temp() {
+        let dir = std::env::temp_dir().join(format!("pidt-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("vozovy-park.csv");
+        write_atomic(&f, "první").unwrap();
+        write_atomic(&f, "druhý").unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "druhý");
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, ["vozovy-park.csv"]);
     }
 }

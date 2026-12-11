@@ -30,6 +30,9 @@ pub struct FleetRow {
     pub year: Option<u16>,
     #[serde(rename = "spz")]
     pub plate: String,
+    /// Kód stavu vozu (`zar` = provozní); starší CSV sloupec nemá.
+    #[serde(rename = "stav", default)]
+    pub state: String,
 }
 
 pub fn read_operators(csv: &str) -> Result<Vec<OperatorRow>> {
@@ -54,6 +57,7 @@ pub fn build_rows(pages: &[(OperatorRow, Vec<FleetPage>)]) -> Vec<FleetRow> {
                     vehicle_type: v.vehicle_type.clone(),
                     year: v.year,
                     plate: v.plate.clone(),
+                    state: v.state.clone(),
                 };
                 match by_car.get(&v.car_id) {
                     Some((true, _)) => {}
@@ -132,7 +136,7 @@ pub fn to_fleet_file(rows: &[FleetRow], operators: &[OperatorRow], downloaded: &
                     vehicle_type: r.vehicle_type.clone(),
                     year: r.year,
                     plate: r.plate.clone(),
-                    state: String::new(),
+                    state: r.state.clone(),
                 })
             })
             .collect(),
@@ -187,10 +191,11 @@ mod tests {
                 vehicle_type: "KHMC Mercedes-Benz Sprinter 519 BlueTEC".into(),
                 year: Some(2016),
                 plate: "3SC 3505".into(),
+                state: "zar".into(),
             }
         );
         let csv = write_csv(&rows);
-        assert!(csv.starts_with("dopravce,cislo,typ,rok,spz\n"));
+        assert!(csv.starts_with("dopravce,cislo,typ,rok,spz,stav\n"));
         assert_eq!(read_csv(&csv).unwrap(), rows);
 
         let a = op("A", 1);
@@ -217,7 +222,7 @@ mod tests {
 
     fn rows(op: &str, n: usize) -> Vec<FleetRow> {
         (0..n)
-            .map(|i| FleetRow { operator: op.into(), number: i.to_string(), vehicle_type: "T".into(), year: None, plate: String::new() })
+            .map(|i| FleetRow { operator: op.into(), number: i.to_string(), vehicle_type: "T".into(), year: None, plate: String::new(), state: String::new() })
             .collect()
     }
 
@@ -244,10 +249,26 @@ mod tests {
             vehicle_type: "T".into(),
             year: None,
             plate: "1AB".into(),
+            state: "muz".into(),
         }];
         let f = to_fleet_file(&rows, &ops, "2026-12-10");
         assert_eq!(f.downloaded, "2026-12-10");
         assert_eq!(f.operators[usize::from(f.vehicles[0].operator)].site_id, 2);
+        assert_eq!(f.vehicles[0].state, "muz");
         assert_eq!(f.vehicles[0].plate, "1AB");
+    }
+
+    #[test]
+    fn csv_without_state_column_still_reads() {
+        let rows = read_csv("dopravce,cislo,typ,rok,spz\nDP,109,SOR TNS 18,2022,\n").unwrap();
+        assert_eq!(rows[0].state, "");
+    }
+
+    #[test]
+    fn state_goes_from_page_to_row() {
+        let mut v = sv("1", "109", "A");
+        v.state = "muz".into();
+        let rows = build_rows(&[(op("A", 1), vec![page("A", vec![v])])]);
+        assert_eq!(rows[0].state, "muz");
     }
 }

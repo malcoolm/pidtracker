@@ -57,13 +57,19 @@ fn strip_roman(s: &str) -> String {
     }
 }
 
+/// Číslo bez římské přípony; zástupný text bez písmen a číslic („?“ = neznámé) = žádné číslo.
+fn clean_number(s: &str) -> String {
+    let n = strip_roman(s);
+    if n.chars().any(char::is_alphanumeric) { n } else { String::new() }
+}
+
 /// Evidenční číslo: vlastní text prvku bez `<sup>` (římská přípona „1939<sup>VIII</sup>“).
 fn vehicle_number(el: ElementRef) -> String {
     let own: String = el
         .children()
         .filter_map(|n| n.value().as_text().map(|t| t.to_string()))
         .collect();
-    strip_roman(&own)
+    clean_number(&own)
 }
 
 pub fn parse_page(html: &str, page: u32) -> FleetPage {
@@ -226,5 +232,12 @@ mod tests {
         assert_eq!(strip_roman("3031 III"), "3031");
         assert_eq!(strip_roman("71-1101"), "71-1101");
         assert_eq!(strip_roman("12E"), "12E");
+    }
+
+    #[test]
+    fn placeholder_number_is_no_number() {
+        assert_eq!(clean_number(" ? "), "");
+        assert_eq!(clean_number("E30"), "E30");
+        assert_eq!(clean_number("3031 III"), "3031");
     }
 }
