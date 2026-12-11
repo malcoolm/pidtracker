@@ -474,3 +474,16 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 - [ ] Po aktualizaci aplikaci zavřete, zapněte režim Letadlo a otevřete: u jízd s číslem vozu jsou
       typy vidět (vozový park je přednačtený).
 - [ ] Statistiky → „Nejčastější vozy“: stejné číslo u dvou dopravců jsou dva řádky, každý se svým typem.
+
+## Kontrolní bod AD – výběr vozu u stejných čísel (#48)
+
+> Automaticky: `cargo xtask e2e` pokrývá výběr historického vozu (5002 → Tatra T1, bez SPZ
+> autobusu, odkaz na `/vuz/…`), výběr spolu se změnou čísla a předvolbu podle druhu jízdy
+> (autobus 4117 není metro). Na iPhonu jen vzhled nabídky.
+
+- [ ] Úprava jízdy autobusem DPP s číslem **5002**: pod číslem vozu je nabídka „Který vůz?“
+      s „SOR NB 18 (2018) · provozní“ a „Tatra T1 (1952) · historický/muzejní“; nabídka je čitelná
+      a výběr jde změnit jedním klepnutím.
+- [ ] Po výběru Tatry a uložení ukazuje karta „Tatra T1 (1952)“ bez SPZ a odkaz v detailu vede
+      přímo na stránku vozu na seznam-autobusu.cz.
+- [ ] U čísla s jediným vozem (např. 9301) se nabídka neukazuje.

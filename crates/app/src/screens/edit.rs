@@ -68,6 +68,16 @@ pub fn Edit(id: String) -> impl IntoView {
     let operator = RwSignal::new(ride.operator.clone());
     let equipment = equipment_text(&ride.equipment);
     let kind = RwSignal::new(ride.route_type);
+    // Výběr v nabídce „Který vůz?“ (#48): (číslo, dopravce, typ, SPZ). Platí, jen dokud se číslo
+    // a dopravce nezmění a uživatel typ ani SPZ nepřepíše ručně.
+    let chosen = RwSignal::new(None::<(String, String, String, String)>);
+    let choices = Memo::new(move |_| {
+        let fleet = state.fleet.get();
+        let kind = kind.get().map(RouteKind::from_gtfs).unwrap_or(RouteKind::Other);
+        fleet
+            .map(|f| f.choices(&operator.get(), &vehicle.get(), kind, &vtype.get(), &plate.get()))
+            .unwrap_or_default()
+    });
     let board_time = RwSignal::new(to_input(&ride.board_time));
     let alight_time = RwSignal::new(ride.alight_time.as_ref().map(to_input).unwrap_or_default());
     let error = RwSignal::new(None::<String>);
@@ -175,6 +185,14 @@ pub fn Edit(id: String) -> impl IntoView {
             state.rides.with_untracked(|all| fill_vehicle_details(&mut r, fleet.as_deref(), all, true));
         }
         apply_typed_type(&mut r, &type_prefill.get_untracked(), &vtype.get_untracked());
+        // Vybraný vůz má přednost před doplněním podle předvoleného vozu, i s prázdnou SPZ (#48).
+        if let Some((number, op, t, p)) = chosen.get_untracked()
+            && number == r.vehicle.trim()
+            && op == r.operator.trim()
+        {
+            r.vehicle_type = t;
+            r.license_plate = p;
+        }
         r.note = note.get_untracked().trim().to_string();
         r.alight_time = at;
         if at.is_some() {
@@ -242,10 +260,27 @@ pub fn Edit(id: String) -> impl IntoView {
                 <input type="text" inputmode="numeric" prop:value=move || vehicle.get()
                     on:input=move |ev| vehicle.set(event_target_value(&ev)) />
             </label>
+            <Show when=move || !choices.get().is_empty()>
+                <label>"Který vůz?"
+                    <select on:change=move |ev| {
+                        let Ok(i) = event_target_value(&ev).parse::<usize>() else { return };
+                        let Some(c) = choices.get_untracked().get(i).cloned() else { return };
+                        type_touched.set(true);
+                        vtype.set(c.vehicle_type.clone());
+                        plate.set(c.plate.clone());
+                        chosen.set(Some((vehicle.get_untracked().trim().to_string(), operator.get_untracked().trim().to_string(), c.vehicle_type, c.plate)));
+                    }>
+                        {move || choices.get().into_iter().enumerate().map(|(i, c)| view! {
+                            <option value=i.to_string() selected=c.selected>{c.label}</option>
+                        }).collect_view()}
+                    </select>
+                </label>
+            </Show>
             <label>"Typ vozu"
                 <input type="text" placeholder="např. Škoda 15T" prop:value=move || vtype.get()
                     on:input=move |ev| {
                         type_touched.set(true);
+                        chosen.set(None);
                         vtype.set(event_target_value(&ev));
                     } />
             </label>
@@ -253,7 +288,10 @@ pub fn Edit(id: String) -> impl IntoView {
             <VehicleTypeInfo ride=ride.clone() typed=vtype.into() />
             <label>"SPZ"
                 <input type="text" autocapitalize="characters" placeholder="např. 1AB 2345" prop:value=move || plate.get()
-                    on:input=move |ev| plate.set(event_target_value(&ev)) />
+                    on:input=move |ev| {
+                        chosen.set(None);
+                        plate.set(event_target_value(&ev));
+                    } />
             </label>
             <label>"Dopravce"
                 <input type="text" prop:value=move || operator.get()

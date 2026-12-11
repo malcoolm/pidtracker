@@ -24,6 +24,9 @@ pub fn all() -> Vec<(&'static str, Scenario)> {
         ("typ_psany_radek", typ_psany_radek),
         ("typ_predvyplni_po_nacteni", typ_predvyplni_po_nacteni),
         ("typ_offline", typ_offline),
+        ("vyber_vozu_historicky", vyber_vozu_historicky),
+        ("vyber_vozu_zmena_cisla", vyber_vozu_zmena_cisla),
+        ("predvolba_podle_druhu", predvolba_podle_druhu),
         ("statistiky_vozy_dvou_dopravcu", statistiky_vozy_dvou_dopravcu),
         ("statistiky_sklonovani", statistiky_sklonovani),
         ("statistiky_km", statistiky_km),
@@ -274,6 +277,63 @@ fn typ_predvyplni_po_nacteni(ctx: &Ctx) -> Result<Outcome> {
         return Ok(Outcome::Fail(format!("pole se po načtení vozového parku nepředvyplnilo (je {now})")));
     }
     Ok(Outcome::Pass)
+}
+
+/// V nabídce „Který vůz?“ vybere volbu začínající `prefix` (vyvolá `change`, jako uživatel).
+fn choose_vehicle(ctx: &Ctx, prefix: &str) -> Result<()> {
+    let p = js_str(prefix);
+    let select = "(() => { const l = [...document.querySelectorAll('label')].find(x => x.firstChild && x.firstChild.textContent.trim() === 'Který vůz?'); return l && l.querySelector('select'); })()";
+    ctx.wait(&format!("{select} && [...{select}.options].some(o => o.textContent.startsWith({p}))"))
+        .map_err(|_| anyhow::anyhow!("nabídka „Který vůz?“ s volbou „{prefix}“ není"))?;
+    ctx.safari.exec(&format!(
+        "const s = {select}; const o = [...s.options].find(o => o.textContent.startsWith({p}));
+         s.value = o.value; s.dispatchEvent(new Event('change', {{ bubbles: true }})); return true;"
+    ))?;
+    Ok(())
+}
+
+/// #48: u čísla s víc vozy jde vybrat historický vůz; uloží se jeho typ, rok a odkaz, ne SPZ autobusu.
+fn vyber_vozu_historicky(ctx: &Ctx) -> Result<Outcome> {
+    ctx.open_history(&seed::choice_rides(ctx.now))?;
+    open_ride(ctx, "Náměstí Míru")?;
+    choose_vehicle(ctx, "Tatra T1")?;
+    save(ctx)?;
+    let row = row_text(ctx, "Náměstí Míru")?;
+    if row.contains("7AC 3380") {
+        return Ok(Outcome::Fail(format!("u historického vozu zůstala SPZ autobusu: „{}“", row.trim())));
+    }
+    if let o @ Outcome::Fail(_) = expect_contains(&row, "Tatra T1 (1952)") {
+        return Ok(o);
+    }
+    open_ride(ctx, "Náměstí Míru")?;
+    let href = ctx.js_text("const a = [...document.querySelectorAll('section.edit a')].find(a => a.textContent.includes('seznam-autobusu.cz')); return a ? a.href : ''")?;
+    Ok(expect_contains(&href, "seznam-autobusu.cz/vuz/"))
+}
+
+/// #48: změna čísla a výběr historického vozu v téže úpravě: SPZ předvoleného vozu se neuloží.
+fn vyber_vozu_zmena_cisla(ctx: &Ctx) -> Result<Outcome> {
+    ctx.open_history(&seed::choice_rides(ctx.now))?;
+    open_ride(ctx, "Muzeum")?;
+    ctx.wait(&format!("({TYPE_VALUE} || '').includes('Iveco')"))?;
+    fill(ctx, "Číslo vozu", "5002")?;
+    choose_vehicle(ctx, "Tatra T1")?;
+    save(ctx)?;
+    let row = row_text(ctx, "Muzeum")?;
+    if row.contains("7AC 3380") || row.contains("1AD K300") {
+        return Ok(Outcome::Fail(format!("uložila se SPZ jiného vozu: „{}“", row.trim())));
+    }
+    Ok(expect_contains(&row, "Tatra T1 (1952)"))
+}
+
+/// #48: autobusová jízda s číslem, které má i metro, ukazuje autobus.
+fn predvolba_podle_druhu(ctx: &Ctx) -> Result<Outcome> {
+    ctx.open_history(&seed::choice_rides(ctx.now))?;
+    ctx.wait("document.body.textContent.includes('Iveco Streetway 12M')").ok();
+    let row = row_text(ctx, "Muzeum")?;
+    if row.contains("Siemens") {
+        return Ok(Outcome::Fail(format!("autobusová jízda ukazuje metro: „{}“", row.trim())));
+    }
+    Ok(expect_contains(&row, "Iveco Streetway 12M"))
 }
 
 /// Odregistruje service worker a smaže jeho cache (stav jako před první návštěvou nové verze).

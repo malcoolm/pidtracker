@@ -83,6 +83,28 @@ pub fn vehicle_rides(now: DateTime<FixedOffset>) -> Vec<Ride> {
         .collect()
 }
 
+/// Autobusové jízdy DPP pro výběr vozu (#48), předevčírem dopoledne, bez ručního typu a SPZ:
+/// `c5002` (5002 = provozní SOR NB 18 `7AC 3380` a historická Tatra T1 z roku 1952) a `c4117`
+/// (4117 = Iveco Streetway 12M v dílnách a provozní metro Siemens M1A.1). Po obnově vozového
+/// parku ověř, že obě čísla mají pořád tyto dvojice vozů.
+pub fn choice_rides(now: DateTime<FixedOffset>) -> Vec<Ride> {
+    let base = (now - Duration::days(2))
+        .date_naive()
+        .and_hms_opt(9, 0, 0)
+        .and_then(|t| t.and_local_timezone(*now.offset()).single())
+        .expect("platný čas");
+    [("c5002", "Náměstí Míru", "5002"), ("c4117", "Muzeum", "4117")]
+        .iter()
+        .enumerate()
+        .map(|(i, (id, from, vehicle))| {
+            let mut r = ride(id, base + Duration::hours(i as i64), from, "Cíl", "135", 3);
+            r.vehicle = (*vehicle).into();
+            r.operator = DPP.into();
+            r
+        })
+        .collect()
+}
+
 /// 40 jízd `h0`–`h39`, jedna denně zpětně od včerejška 7:00 (#49: posun v dlouhé Historii).
 pub fn history_rides(now: DateTime<FixedOffset>) -> Vec<Ride> {
     let yesterday_7 = (now - Duration::days(1))
@@ -271,6 +293,14 @@ mod tests {
         let ids: std::collections::HashSet<_> = r.iter().map(|x| x.id.clone()).collect();
         assert_eq!(ids.len(), 500);
         assert!(r.iter().filter(|x| x.board_stop_id == "U362Z1P").count() >= 150, "každá třetí jízda se skutečnou vzdáleností");
+        assert!(r.iter().all(|x| x.board_time < now()));
+    }
+
+    #[test]
+    fn choice_rides_are_dpp_buses_without_type() {
+        let r = choice_rides(now());
+        assert_eq!(r.iter().map(|x| x.vehicle.as_str()).collect::<Vec<_>>(), ["5002", "4117"]);
+        assert!(r.iter().all(|x| x.operator == DPP && x.route_type == Some(3) && x.vehicle_type.is_empty() && x.license_plate.is_empty()));
         assert!(r.iter().all(|x| x.board_time < now()));
     }
 
