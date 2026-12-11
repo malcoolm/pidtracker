@@ -10,6 +10,11 @@ Aplikace se testuje jako PWA přidaná na plochu (Safari).
 
 Verze aplikace je vidět v patičce a v **Nastavení → O aplikaci**.
 
+Body s poznámkou *Automaticky: `cargo xtask e2e`* ověřuje automat ve skutečném Safari
+(README, „Automatické testy v Safari“). Na telefonu je stačí projít zběžně, pečlivě jen
+odrážky, které automat nepokrývá (ikona na ploše, zavření a otevření aplikace, režim Letadlo,
+tmavý režim telefonu). U bodů se *snímkem* posoudí vzhled Claude ze snímku v `report.md`.
+
 ## Kontrolní bod A – instalace a offline
 
 - [ ] Aplikace se otevře z plochy a ukazuje verzi.
@@ -221,6 +226,8 @@ Co nejde ověřit (např. nevyšlo se ven), zapište „neověřeno“.
 
 ## Kontrolní bod I – vánoční vzhled (#4)
 
+> Snímek: `cargo xtask e2e` uloží Historii s `?vanoce=1` a `?halloween=1` do `report.md`.
+
 Vánoční vzhled se sám zapne v sobotu 28. 11. 2026. Do té doby ho vynutíte adresou
 `https://malcoolm.github.io/pidtracker/?vanoce=1` v Safari (aplikace z plochy parametr
 neumí; vzhled v ní uvidíte až od 28. 11.).
@@ -241,6 +248,8 @@ neumí; vzhled v ní uvidíte až od 28. 11.).
       (ve tmavém režimu tmavě šedá), ne modrá.
 
 ## Kontrolní bod J – padající sníh (#6)
+
+> Snímek: sníh je vidět na snímku `?vanoce=1` v `report.md`.
 
 Stejně jako u bodu I: do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 
@@ -268,6 +277,8 @@ buildem v sobotu před 1. adventem (28. 11. 2026, 4:30) a běžná se vrátí bu
 
 ## Kontrolní bod L – vánoční ilustrace (#5)
 
+> Snímek: obrázek s dárky u Historie je na snímku `?vanoce=1` v `report.md`.
+
 Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 
 - [ ] Úvodní obrazovka (Spojení): pod tlačítkem Hledat je obrázek – rodina na pohovce,
@@ -280,6 +291,8 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 - [ ] `?halloween=1` a běžný vzhled obrázky nemají.
 
 ## Kontrolní bod M – číslo linky uprostřed štítku (#2)
+
+> Snímek: štítek linky v Historii v `report.md`.
 
 - [ ] Detail spojení (Spojení → Hledat → klepnout na spojení): číslo linky ve štítku vedle
       názvu zastávky je svisle i vodorovně uprostřed.
@@ -327,6 +340,8 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 
 ## Kontrolní bod R – ujeté kilometry ve statistikách (#20)
 
+> Automaticky: `cargo xtask e2e --fetch-gtfs` (formát km, „0 km“, 22 Malovanka → Národní třída 3–7 km).
+
 - [ ] Statistiky → Týden, Měsíc, Rok i Celkem: v každé kartě je vedle počtu jízd a času
       i „N km ujeto“ (pod 10 km s desetinnou čárkou, např. „4,9 km“).
 - [ ] Šipkami na předchozí/další období se kilometry přepočítají; období bez jízd má „0 km“.
@@ -334,6 +349,8 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 - [ ] Hodnota je rozumná pro známou trasu (např. tramvaj 22 Malovanka → Národní třída asi 5 km).
 
 ## Kontrolní bod S – skloňování počtu jízd (#21)
+
+> Automaticky: `cargo xtask e2e` (jízda / jízdy / jízd po týdnech a celkem).
 
 - [ ] Statistiky: pod počtem jízd je „jízda“ u 1, „jízdy“ u 2–4 a „jízd“ u 0 a 5+ (přepínat
       týden / měsíc / rok, aby se počty změnily).
@@ -403,6 +420,8 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 
 ## Kontrolní bod Y – přepínač sezónního vzhledu (#25)
 
+> Automaticky: `cargo xtask e2e` (odškrtnutí se uloží a vydrží obnovení; v sezóně i okamžité vypnutí a návrat vzhledu). Ručně jen ikona na ploše a zavření a otevření aplikace.
+
 - [ ] Nastavení: sekce „Vzhled“ se zaškrtnutým „Sezónní vzhled (Vánoce, Halloween)“.
 - [ ] Odškrtnout (v sezóně) → hned bez obnovení základní vzhled PID: červené barvy, běžné písmo,
       barva systémové lišty, žádný sníh, ilustrace ani vinětky. Ikona na ploše zůstává.
@@ -419,6 +438,8 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 
 ## Kontrolní bod AA – ruční typ vozu (#38)
 
+> Automaticky: `cargo xtask e2e` (ruční typ přežije uložení, změna jen čísla, vymazaný typ, „vůz Tatra T3“). Ručně jen úvodní obrazovka s probíhající jízdou.
+
 - [ ] Úprava jízdy v historii: pole „Typ vozu“ hned za „Číslo vozu“, předvyplněné typem, který
       se u jízdy zobrazuje (např. „Škoda 15T3“).
 - [ ] Přepsat typ (např. „Škoda 15T3 R.PLF“), uložit → nový typ na kartě, v detailu
@@ -431,10 +452,14 @@ Do 28. 11. 2026 vynutíte adresou `?vanoce=1` v Safari.
 
 ## Kontrolní bod AB – zdroje dat a licence (#35)
 
+> Automaticky: `cargo xtask e2e`.
+
 - [ ] Nastavení → O aplikaci: řádek „Zdroje dat“ (PID / ROPID CC BY 4.0, Golemio) a „Písma“
       (Fira Sans OFL, Vánoční hory Apache 2.0); „Data o vozech“ dál se stavem k datu.
 
 ## Kontrolní bod AC – správný vůz u stejných čísel a drobnosti (#40)
+
+> Automaticky: `cargo xtask e2e` (DPP 3031 = SOR NS 12 electric, číslo jen z mezer) a návrat do Historie po úpravě, smazání a s filtrem „Vše“ (#49). Ručně předvyplnění typu po načtení vozového parku a režim Letadlo.
 
 - [ ] Jízda DPP autobusem **3031** (ručně: Úprava jízdy → Číslo vozu 3031, dopravce DPP): typ je
       SOR NS 12 electric (2025), ne Karosa. Obdobně **109** = SOR TNS 18 (2022), ne Ringhoffer.

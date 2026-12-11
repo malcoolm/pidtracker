@@ -36,7 +36,7 @@ Dokumentace:
 | `crates/pid-core` | Čistá logika s testy: formát a dotazy jízdního řádu, vyhledávání spojení (RAPTOR), GTFS-Realtime (zpoždění, poloha vozů, mimořádnosti), model jízdy, řádky tabulky, slučování synchronizace, statistiky |
 | `crates/gtfs-prep` | CLI/knihovna: PID GTFS → kompaktní `timetable-<verze>.pidt` (~1,3 MB, formát PIDT3 s pěšími přestupy) + `manifest.json` |
 | `crates/app` | Leptos (CSR) PWA kompilovaná do WebAssembly; service worker `public/sw.js` |
-| `xtask` | Vývojové příkazy pro všechny OS: `check` – kontroly před commitem; `serve` – vývojový server; `preview` – sestavení s daty a lokální server; `dist` – složka `dist/` pro GitHub Pages; `vozovy-park` – stáhne vozový park (jen macOS, viz Data) |
+| `xtask` | Vývojové příkazy pro všechny OS: `check` – kontroly před commitem; `serve` – vývojový server; `preview` – sestavení s daty a lokální server; `dist` – složka `dist/` pro GitHub Pages; `e2e` – automatické testy v Safari (jen macOS); `vozovy-park` – stáhne vozový park (jen macOS, viz Data) |
 
 ## Prerekvizity
 
@@ -78,6 +78,25 @@ cargo test --workspace --exclude app # jen testy (vše kromě UI)
   `MSYS_NO_PATHCONV=1`, nebo použijte PowerShell či cmd.
 - Kontroly běží i v CI: brána nasazení na Linuxu, workflow „Kontroly na všech OS“ na Windows
   a macOS (u pull requestů, každé pondělí a ručně).
+
+### Automatické testy v Safari (jen macOS)
+
+`cargo xtask e2e` sestaví aplikaci, spustí ji na lokálním serveru a ve skutečném Safari projde
+automatizovatelné kontrolní body (#50): návrat do Historie po úpravě, typ vozu, statistiky,
+přepínač sezónního vzhledu a O aplikaci. Jízdy si připraví sám v úložišti prohlížeče, takže
+nepotřebuje přihlášení a Google tabulky se nedotkne.
+
+```
+safaridriver --enable              # jednou (nebo Safari → Vývojář → Povolit vzdálenou automatizaci)
+cargo xtask e2e                    # rychle, bez jízdního řádu (kilometry se přeskočí)
+cargo xtask e2e --fetch-gtfs       # včetně kilometrů (--gtfs .gtfs/feed použije stažené GTFS)
+```
+
+- Přehled je v `target/e2e/<čas>/report.md` spolu se snímky vizuálních bodů (Vánoce,
+  Halloween, štítek linky). Snímky posoudí Claude, když ho o to požádáte.
+- Stejně jako `preview` přepisuje složku `dist/`.
+- Safari smí najednou ovládat jen jeden program. Když běží jiný (třeba Claude přes Safari),
+  `e2e` to ohlásí a stačí ho zavřít.
 
 Kontrola dat jízdního řádu:
 
