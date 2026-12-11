@@ -28,6 +28,8 @@ pub fn all() -> Vec<(&'static str, Scenario)> {
         ("vyber_vozu_zmena_cisla", vyber_vozu_zmena_cisla),
         ("predvolba_podle_druhu", predvolba_podle_druhu),
         ("vyber_vozu_bez_predvolby", vyber_vozu_bez_predvolby),
+        ("vyber_vozu_nove_cislo", vyber_vozu_nove_cislo),
+        ("vyber_vozu_nova_linka", vyber_vozu_nova_linka),
         ("statistiky_vozy_dvou_dopravcu", statistiky_vozy_dvou_dopravcu),
         ("statistiky_sklonovani", statistiky_sklonovani),
         ("statistiky_km", statistiky_km),
@@ -340,6 +342,40 @@ fn vyber_vozu_bez_predvolby(ctx: &Ctx) -> Result<Outcome> {
     let first_type = first.split(" (").next().unwrap_or_default().to_string();
     choose_vehicle(ctx, &first)?;
     Ok(expect_contains(&ctx.js_text(&format!("return {TYPE_VALUE}"))?, &first_type))
+}
+
+/// Text volby, kterou nabídka „Který vůz?“ právě ukazuje (prázdný, když nabídka není).
+const SHOWN_CHOICE: &str = "const l = [...document.querySelectorAll('label')].find(x => x.firstChild && x.firstChild.textContent.trim() === 'Který vůz?');
+     const s = l && l.querySelector('select'); return s ? s.options[s.selectedIndex].textContent : '';";
+
+/// #48: po změně čísla (bez výběru) nabídka ukazuje vůz, který se uloží, ne vůz podle starého typu.
+fn vyber_vozu_nove_cislo(ctx: &Ctx) -> Result<Outcome> {
+    ctx.open_history(&seed::choice_rides(ctx.now))?;
+    open_ride(ctx, "Želivského")?;
+    fill(ctx, "Číslo vozu", "4161")?;
+    ctx.wait("document.body.textContent.includes('Siemens M1B.1')")
+        .map_err(|_| anyhow::anyhow!("nabídka pro 4161 se neukázala"))?;
+    let shown = ctx.js_text(SHOWN_CHOICE)?;
+    if !shown.starts_with("Siemens M1B.1") {
+        return Ok(Outcome::Fail(format!("nabídka ukazuje „{shown}“, uloží se Siemens M1B.1")));
+    }
+    save(ctx)?;
+    Ok(expect_contains(&row_text(ctx, "Želivského")?, "Siemens M1B.1"))
+}
+
+/// #48: změna linky z autobusu na tramvaj (z jízdního řádu) mění předvolbu v nabídce hned.
+fn vyber_vozu_nova_linka(ctx: &Ctx) -> Result<Outcome> {
+    if !ctx.has_timetable {
+        return Ok(Outcome::Skip("bez jízdního řádu (spusť s --gtfs nebo --fetch-gtfs)".into()));
+    }
+    ctx.open_history(&seed::choice_rides(ctx.now))?;
+    open_ride(ctx, "Muzeum")?;
+    ctx.wait("document.body.textContent.includes('Iveco Streetway 12M (2024)')")?;
+    fill(ctx, "Linka", "22")?;
+    if ctx.wait(&format!("(() => {{ {SHOWN_CHOICE} }})().startsWith('Siemens M1A.1')")).is_err() {
+        return Ok(Outcome::Fail(format!("tramvajová linka, nabídka ukazuje „{}“", ctx.js_text(SHOWN_CHOICE)?)));
+    }
+    Ok(Outcome::Pass)
 }
 
 /// #48: autobusová jízda s číslem, které má i metro, ukazuje autobus.

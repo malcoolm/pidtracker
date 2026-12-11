@@ -4,7 +4,7 @@ use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeZone};
 use leptos::prelude::*;
 use pid_core::ride::{Equipment, Ride, RideStatus, RouteKind, apply_typed_type, change_vehicle, fill_vehicle_details};
 use pid_core::time::TZ;
-use pid_core::timetable::query::DepartureSource;
+use pid_core::timetable::query::{DepartureSource, TimetableIndex};
 
 use crate::components::{RouteBadge, VehicleTypeInfo, ride_color};
 use crate::state::{AppState, Screen};
@@ -26,6 +26,23 @@ fn from_input(s: &str) -> Option<DateTime<FixedOffset>> {
 fn equipment_text(tokens: &str) -> Option<String> {
     let lines = Equipment::from_tokens(tokens).lines_cs();
     (!lines.is_empty()).then(|| lines.join(" · "))
+}
+
+/// Linka z formuláře v jízdním řádu při přesné shodě názvu: (id linky, druh dopravy GTFS).
+fn exact_route(ix: Option<&TimetableIndex>, line: &str) -> Option<(String, u16)> {
+    ix?.search_routes(line, 5).into_iter().find(|x| x.1 == line).map(|(id, _, t)| (id, t))
+}
+
+/// Druh dopravy, který jízda dostane při uložení: z nové linky v jízdním řádu, jinak z volby
+/// „Typ dopravy“; nezměněná linka z jízdního řádu si nechá svůj.
+fn route_type_on_save(original: &Ride, line: &str, ix: Option<&TimetableIndex>, kind: Option<u16>) -> Option<u16> {
+    if line != original.route_short_name {
+        exact_route(ix, line).map_or(kind, |(_, t)| Some(t))
+    } else if original.route_id.is_empty() {
+        kind
+    } else {
+        original.route_type
+    }
 }
 
 #[component]
@@ -71,13 +88,31 @@ pub fn Edit(id: String) -> impl IntoView {
     // Výběr v nabídce „Který vůz?“ (#48): (číslo, dopravce, typ, SPZ). Platí, jen dokud se číslo
     // a dopravce nezmění a uživatel typ ani SPZ nepřepíše ručně.
     let chosen = RwSignal::new(None::<(String, String, String, String)>);
-    let choices = Memo::new(move |_| {
-        let fleet = state.fleet.get();
-        let kind = kind.get().map(RouteKind::from_gtfs).unwrap_or(RouteKind::Other);
-        fleet
-            .map(|f| f.choices(&operator.get(), &vehicle.get(), kind, &vtype.get(), &plate.get()))
-            .unwrap_or_default()
-    });
+    let choices = {
+        let ride = ride.clone();
+        Memo::new(move |_| {
+            let fleet = state.fleet.get()?;
+            // Druh jízdy jako po uložení (i podle linky změněné v téže úpravě).
+            let ix = state.tt.get().index();
+            let kind = route_type_on_save(&ride, line.get().trim(), ix.as_deref(), kind.get())
+                .map(RouteKind::from_gtfs)
+                .unwrap_or(RouteKind::Other);
+            let (number, op) = (vehicle.get().trim().to_string(), operator.get().trim().to_string());
+            // Označený vůz = vůz, který se uloží: výběr v nabídce; jinak ručně psaný typ (ne předvyplněný)
+            // nebo typ a SPZ uložené u jízdy, pokud se číslo ani dopravce nezměnily; jinak předvolba.
+            let same_vehicle = number == ride.vehicle.trim() && op == ride.operator.trim();
+            let chosen_here = chosen.get().is_some_and(|(n, o, _, _)| n == number && o == op);
+            let typed = vtype.get().trim() != type_prefill.get().trim();
+            let t = match () {
+                _ if chosen_here || typed => vtype.get(),
+                _ if same_vehicle => ride.vehicle_type.clone(),
+                _ => String::new(),
+            };
+            let p = if chosen_here || same_vehicle { plate.get() } else { String::new() };
+            Some(fleet.choices(&op, &number, kind, &t, &p))
+        })
+    };
+    let choices = Signal::derive(move || choices.get().unwrap_or_default());
     let board_time = RwSignal::new(to_input(&ride.board_time));
     let alight_time = RwSignal::new(ride.alight_time.as_ref().map(to_input).unwrap_or_default());
     let error = RwSignal::new(None::<String>);
@@ -148,24 +183,13 @@ pub fn Edit(id: String) -> impl IntoView {
             r.alight_stop_name = (!als.is_empty()).then_some(als);
         }
         let ln = line.get_untracked().trim().to_string();
+        r.route_type = route_type_on_save(&r, &ln, ix.as_deref(), kind.get_untracked());
         if ln != r.route_short_name {
-            let found = ix.as_ref().and_then(|ix| ix.search_routes(&ln, 5).into_iter().find(|x| x.1 == ln));
-            match found {
-                Some((rid, _, rtype)) => {
-                    r.route_id = rid;
-                    r.route_type = Some(rtype);
-                }
-                None => {
-                    r.route_id = String::new();
-                    r.route_type = kind.get_untracked();
-                }
-            }
+            r.route_id = exact_route(ix.as_deref(), &ln).map(|(id, _)| id).unwrap_or_default();
             r.route_short_name = ln;
             r.trip_id = String::new();
             r.pattern_id = None;
             r.headsign = String::new();
-        } else if r.route_id.is_empty() {
-            r.route_type = kind.get_untracked();
         }
         r.board_time = bt;
         let new_vehicle = vehicle.get_untracked().trim().to_string();

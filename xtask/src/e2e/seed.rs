@@ -91,20 +91,27 @@ pub fn vehicle_rides(now: DateTime<FixedOffset>) -> Vec<Ride> {
 /// (4117 = Iveco Streetway 12M v dílnách a provozní metro Siemens M1A.1). Po obnově vozového
 /// parku ověř, že obě čísla mají pořád tyto dvojice vozů. `c8851` (ARRIVA CITY 8851 = dva provozní
 /// autobusy z roku 2014, bez předvolby) – po obnově ověř, že je číslo pořád nejednoznačné
-/// (výpis `cargo xtask vozovy-park`).
+/// (výpis `cargo xtask vozovy-park`). `c4117x` (4117 bez druhu dopravy, dříve vybraný Iveco
+/// Streetway 12M `1AD K300`) pro změnu čísla na 4161 (provozní metro Siemens M1B.1 a Iveco
+/// Streetway 12M v dílnách).
 pub fn choice_rides(now: DateTime<FixedOffset>) -> Vec<Ride> {
     let base = (now - Duration::days(2))
         .date_naive()
         .and_hms_opt(9, 0, 0)
         .and_then(|t| t.and_local_timezone(*now.offset()).single())
         .expect("platný čas");
-    [("c5002", "Náměstí Míru", "5002", DPP), ("c4117", "Muzeum", "4117", DPP), ("c8851", "Hostivař", "8851", ARRIVA_CITY)]
+    [("c5002", "Náměstí Míru", "5002", DPP), ("c4117", "Muzeum", "4117", DPP), ("c8851", "Hostivař", "8851", ARRIVA_CITY), ("c4117x", "Želivského", "4117", DPP)]
         .iter()
         .enumerate()
         .map(|(i, (id, from, vehicle, operator))| {
             let mut r = ride(id, base + Duration::hours(i as i64), from, "Cíl", "135", 3);
             r.vehicle = (*vehicle).into();
             r.operator = (*operator).into();
+            if *id == "c4117x" {
+                r.route_type = None;
+                r.vehicle_type = "Iveco Streetway 12M".into();
+                r.license_plate = "1AD K300".into();
+            }
             r
         })
         .collect()
@@ -304,9 +311,10 @@ mod tests {
     #[test]
     fn choice_rides_are_dpp_buses_without_type() {
         let r = choice_rides(now());
-        assert_eq!(r.iter().map(|x| x.vehicle.as_str()).collect::<Vec<_>>(), ["5002", "4117", "8851"]);
+        assert_eq!(r.iter().map(|x| x.vehicle.as_str()).collect::<Vec<_>>(), ["5002", "4117", "8851", "4117"]);
         assert_eq!(r[2].operator, ARRIVA_CITY);
-        assert!(r.iter().all(|x| x.route_type == Some(3) && x.vehicle_type.is_empty() && x.license_plate.is_empty()));
+        assert!(r[..3].iter().all(|x| x.route_type == Some(3) && x.vehicle_type.is_empty() && x.license_plate.is_empty()));
+        assert_eq!((r[3].route_type, r[3].vehicle_type.as_str(), r[3].license_plate.as_str()), (None, "Iveco Streetway 12M", "1AD K300"));
         assert!(r.iter().all(|x| x.board_time < now()));
     }
 

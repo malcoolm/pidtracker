@@ -737,4 +737,15 @@ mod tests {
         assert_eq!(state_label("muz"), "historický/muzejní");
         assert_eq!(state_label("xyz"), "xyz");
     }
+
+    #[test]
+    fn same_type_empty_plate_means_vehicle_without_plate() {
+        // Prázdná SPZ u jízdy vzniká výběrem vozu bez SPZ (doplnění z feedu SPZ autobusu vyplní),
+        // proto u shodného typu vyhraje vůz bez SPZ i u autobusové jízdy.
+        let mut f = file();
+        f.vehicles = vec![vp("7", "T", 2020, "1AB 1234", "zar", 1), vp("7", "T", 2020, "", "zar", 2)];
+        let f = Fleet::new(f);
+        assert_eq!(f.for_ride(&kind_ride("7", Some(3), "T", "")).unwrap().vehicle.car_id, Some(2));
+        assert_eq!(f.for_ride(&kind_ride("7", Some(3), "T", "1ab1234")).unwrap().vehicle.car_id, Some(1));
+    }
 }
