@@ -79,12 +79,16 @@ Pak se na nástěnce přesune do **Připraveno**.
 - Commity odkazují na issue: `feat(app): stanoviště u nástupu (#1)`. Poslední commit story
   ji uzavírá: `… (closes #1)`.
 - Větší story jdou přes návrh → plán → implementaci; odkazy na spec a plán se dají do issue.
+- Drobnosti ze závěrečné kontroly (review) se opravují ještě před pushem, neodkládají se do
+  dalších story (ohlédnutí Sprintu 3).
 
 ### Story je hotová (Definition of Done), když
 
 - jsou splněná kritéria přijetí,
 - prošel `cargo xtask check` (clippy, cargo deny, testy), změna je na `main` a nasazená,
-- je ověřená na iPhonu (kontrolní bod v `docs/testing-iphone.md`, pokud se týká UI),
+- je ověřená na iPhonu (kontrolní bod v `docs/testing-iphone.md`, pokud se týká UI); kontrolní
+  bod, který celý pokrývá `cargo xtask e2e` (poznámka „Automaticky“ u bodu), stačí ověřit
+  automatickým testem (ohlédnutí Sprintu 3, #40),
 - issue je zavřená commitem a na nástěnce je **Hotovo**.
 
 ## 5. Konec sprintu
