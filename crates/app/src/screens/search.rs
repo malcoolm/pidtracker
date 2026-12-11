@@ -558,7 +558,9 @@ pub fn Search() -> impl IntoView {
                 if !alive.load(Ordering::Relaxed) {
                     return;
                 }
+                crate::util::perf_mark("pt:spojeni:start");
                 let found = ix.plan(&q, MIN_RESULTS);
+                crate::util::perf_measure("pt:spojeni", "pt:spojeni:start");
                 shown_mode.set(q.mode);
                 last_query.set_value(Some(q));
                 results.set(found);
@@ -614,7 +616,9 @@ pub fn Search() -> impl IntoView {
                 if !alive.load(Ordering::Relaxed) {
                     return;
                 }
+                crate::util::perf_mark("pt:spojeni:start");
                 let found = ix.plan(&q, MIN_RESULTS);
+                crate::util::perf_measure("pt:spojeni", "pt:spojeni:start");
                 let mut list = results.get_untracked();
                 if merge(&mut list, found) == 0 {
                     no_more.set(true);

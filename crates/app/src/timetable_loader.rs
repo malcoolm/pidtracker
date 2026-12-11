@@ -44,6 +44,7 @@ impl LoadError {
 }
 
 pub async fn load() -> Result<Arc<TimetableIndex>, LoadError> {
+    crate::util::perf_mark("pt:jizdni-rad:start");
     let manifest: Manifest = Request::get("data/manifest.json")
         .send()
         .await
@@ -64,7 +65,9 @@ pub async fn load() -> Result<Arc<TimetableIndex>, LoadError> {
         e => LoadError::Corrupt(e.to_string()),
     })?;
     purge_data_cache_except(&manifest.file).await;
-    Ok(Arc::new(TimetableIndex::new(tt)))
+    let ix = Arc::new(TimetableIndex::new(tt));
+    crate::util::perf_measure("pt:jizdni-rad", "pt:jizdni-rad:start");
+    Ok(ix)
 }
 
 /// Jeden pokus o načtení do `state.tt` (nic, pokud už jeden běží).
@@ -74,7 +77,10 @@ fn attempt(state: AppState) {
     }
     spawn_local(async move {
         let tt = match load().await {
-            Ok(ix) => TtState::Ready(ix),
+            Ok(ix) => {
+                crate::util::perf_mark("pt:ready");
+                TtState::Ready(ix)
+            }
             Err(e) => TtState::Missing(e.message()),
         };
         state.tt.set(tt);

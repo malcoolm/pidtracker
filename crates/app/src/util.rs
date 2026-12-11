@@ -31,6 +31,20 @@ pub fn duration_label(minutes: i64) -> String {
     }
 }
 
+/// Měřicí značka pro `cargo xtask perf` (#51); bez `performance` nic nedělá.
+pub fn perf_mark(name: &str) {
+    if let Some(p) = web_sys::window().and_then(|w| w.performance()) {
+        let _ = p.mark(name);
+    }
+}
+
+/// Měření od značky `start_mark` do teď (#51); chyby se tiše ignorují.
+pub fn perf_measure(name: &str, start_mark: &str) {
+    if let Some(p) = web_sys::window().and_then(|w| w.performance()) {
+        let _ = p.measure_with_start_mark(name, start_mark);
+    }
+}
+
 /// Posun okna na začátek stránky.
 pub fn scroll_to_top() {
     if let Some(w) = web_sys::window() {

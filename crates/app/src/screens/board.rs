@@ -213,7 +213,10 @@ pub fn Board(group: Option<u32>) -> impl IntoView {
     let rows: Memo<(Vec<BoardRow>, Vec<BoardRow>)> = Memo::new(move |_| {
         let (Some(ix), Some(g)) = (state.tt.get().index(), selected_group.get()) else { return Default::default() };
         let t = at.get();
-        delays.with(|d| board_rows(ix.departures(g, t, BEFORE_MIN, AFTER_MIN), d, t, RECENT_MIN))
+        crate::util::perf_mark("pt:odjezdy:start");
+        let deps = ix.departures(g, t, BEFORE_MIN, AFTER_MIN);
+        crate::util::perf_measure("pt:odjezdy", "pt:odjezdy:start");
+        delays.with(|d| board_rows(deps, d, t, RECENT_MIN))
     });
     // Vybraný řádek: ručně zvolený spoj (i když už ze seznamu zmizel), jinak nejbližší nadcházející.
     let selected_row = Memo::new(move |_| {
