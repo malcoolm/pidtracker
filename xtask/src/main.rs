@@ -2,6 +2,7 @@
 
 mod e2e;
 mod fleet;
+mod perf;
 mod preview;
 mod webdriver;
 
