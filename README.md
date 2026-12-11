@@ -36,7 +36,7 @@ Dokumentace:
 | `crates/pid-core` | Čistá logika s testy: formát a dotazy jízdního řádu, vyhledávání spojení (RAPTOR), GTFS-Realtime (zpoždění, poloha vozů, mimořádnosti), model jízdy, řádky tabulky, slučování synchronizace, statistiky |
 | `crates/gtfs-prep` | CLI/knihovna: PID GTFS → kompaktní `timetable-<verze>.pidt` (~1,3 MB, formát PIDT3 s pěšími přestupy) + `manifest.json` |
 | `crates/app` | Leptos (CSR) PWA kompilovaná do WebAssembly; service worker `public/sw.js` |
-| `xtask` | Vývojové příkazy pro všechny OS: `check` – kontroly před commitem; `serve` – vývojový server; `preview` – sestavení s daty a lokální server; `dist` – složka `dist/` pro GitHub Pages; `e2e` – automatické testy v Safari (jen macOS); `vozovy-park` – stáhne vozový park (jen macOS, viz Data) |
+| `xtask` | Vývojové příkazy pro všechny OS: `check` – kontroly před commitem; `serve` – vývojový server; `preview` – sestavení s daty a lokální server; `dist` – složka `dist/` pro GitHub Pages; `e2e` – automatické testy v Safari (jen macOS); `perf` – hlídání rychlosti (jen macOS); `vozovy-park` – stáhne vozový park (jen macOS, viz Data) |
 
 ## Prerekvizity
 
@@ -99,6 +99,23 @@ cargo xtask e2e --fetch-gtfs       # včetně kilometrů (--gtfs .gtfs/feed pou�
 - Ctrl+C běh přeruší a ukončí i `safaridriver`.
 - Safari smí najednou ovládat jen jeden program. Když běží jiný (třeba Claude přes Safari),
   `e2e` to ohlásí a stačí ho zavřít.
+
+### Hlídání rychlosti (jen macOS)
+
+Pojistka, aby se aplikace časem nezpomalovala (#51). `cargo xtask perf` sestaví aplikaci
+s jízdním řádem a v Safari změří spuštění, načtení jízdního řádu, vyhledání spojení
+(Malovanka → Národní třída), odjezdy z Malovanky a Historii a Statistiky s 500 jízdami.
+
+```
+cargo xtask perf --fetch-gtfs      # nebo --gtfs .gtfs/feed
+```
+
+- Každá operace se změří 5× (po jednom zahřívacím kole) a do `perf/vysledky.csv` se připíše
+  medián. Soubor commitujte spolu se změnami, ať je vidět vývoj mezi buildy.
+- Porovnává se s posledním měřením ze stejného modelu Macu (v souboru je model, ne jméno
+  počítače). Zpomalení o víc než 20 % a zároveň aspoň o 50 ms se vypíše jako varování (⚠).
+  Jiný jízdní řád se jen poznamená.
+- Čísla z Macu ukazují trend mezi buildy, ne rychlost na telefonu.
 
 Kontrola dat jízdního řádu:
 
