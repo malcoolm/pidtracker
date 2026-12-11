@@ -7,13 +7,15 @@ use scraper::{ElementRef, Html, Selector};
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScrapedVehicle {
     pub car_id: String,
-    /// Aktuální evidenční číslo, jen číslice (bez římské přípony).
+    /// Aktuální evidenční číslo bez římské přípony (feed ji neposílá); pomlčky a písmena zůstávají.
     pub number: String,
     pub vehicle_type: String,
     pub year: Option<u16>,
     pub plate: String,
     /// Aktuální dopravce vozu podle webu.
     pub current_operator: String,
+    /// Kód stavu vozu z třídy řádku `original-state-<kód>` (`zar` = provozní, `muz` = historický, …).
+    pub state: String,
 }
 
 #[derive(Debug)]
@@ -46,13 +48,22 @@ fn first_text(row: ElementRef, s: &Selector) -> Option<String> {
     row.select(s).next().map(text).filter(|t| !t.is_empty())
 }
 
-/// Úvodní číslice textu prvku bez `<sup>` (římská přípona „1939<sup>VIII</sup>“).
-fn number_digits(el: ElementRef) -> String {
+/// Bez římské přípony oddělené mezerou („3031 III“ → „3031“).
+fn strip_roman(s: &str) -> String {
+    let s = s.trim();
+    match s.rsplit_once(' ') {
+        Some((head, tail)) if !tail.is_empty() && tail.chars().all(|c| matches!(c, 'I' | 'V' | 'X')) => head.trim().to_string(),
+        _ => s.to_string(),
+    }
+}
+
+/// Evidenční číslo: vlastní text prvku bez `<sup>` (římská přípona „1939<sup>VIII</sup>“).
+fn vehicle_number(el: ElementRef) -> String {
     let own: String = el
         .children()
         .filter_map(|n| n.value().as_text().map(|t| t.to_string()))
         .collect();
-    own.trim().chars().take_while(|c| c.is_ascii_digit()).collect()
+    strip_roman(&own)
 }
 
 pub fn parse_page(html: &str, page: u32) -> FleetPage {
@@ -86,8 +97,17 @@ pub fn parse_page(html: &str, page: u32) -> FleetPage {
                 year: None,
                 plate: String::new(),
                 current_operator: String::new(),
+                state: String::new(),
             }
         });
+        if v.state.is_empty()
+            && let Some(code) = row
+                .value()
+                .attr("class")
+                .and_then(|c| c.split_whitespace().find_map(|t| t.strip_prefix("original-state-")))
+        {
+            v.state = code.to_string();
+        }
         if let Some(t) = first_text(row, &s_type) {
             v.vehicle_type = t;
         }
@@ -98,7 +118,7 @@ pub fn parse_page(html: &str, page: u32) -> FleetPage {
             v.plate = p;
         }
         if let Some(n) = row.select(&s_num_bold).next().or_else(|| row.select(&s_num).next()) {
-            v.number = number_digits(n);
+            v.number = vehicle_number(n);
         }
         if let Some(o) = first_text(row, &s_op) {
             v.current_operator = o;
@@ -123,6 +143,7 @@ mod tests {
     const KOKORIN: &str = include_str!("../../tests/fixtures/vozovy-park/kokorinsky-sok-1102-p1.html");
     const ABOUT_ME: &str = include_str!("../../tests/fixtures/vozovy-park/about-me-209-p1.html");
     const DPP: &str = include_str!("../../tests/fixtures/vozovy-park/dpp-106-p1.html");
+    const ARRIVA: &str = include_str!("../../tests/fixtures/vozovy-park/arriva-253-p4.html");
 
     #[test]
     fn parses_small_operator() {
@@ -140,6 +161,7 @@ mod tests {
                 year: Some(2016),
                 plate: "3SC 3505".into(),
                 current_operator: "Kokořínský SOK".into(),
+                state: "zar".into(),
             }
         );
         let v = p.vehicles.iter().find(|v| v.number == "1361").unwrap();
@@ -183,5 +205,26 @@ mod tests {
             "<html><title>Kontrolujeme váš prehliadač…</title>Checking your browser… Protected by Websupport</html>"
         ));
         assert!(!is_challenge(KOKORIN));
+    }
+
+    #[test]
+    fn keeps_full_number_with_hyphen() {
+        let p = parse_page(ARRIVA, 4);
+        assert!(p.vehicles.iter().any(|v| v.number == "71-1101" && v.plate == "2TE 1601"));
+        assert!(!p.vehicles.iter().any(|v| v.number == "71"));
+    }
+
+    #[test]
+    fn reads_vehicle_state() {
+        let p = parse_page(DPP, 1);
+        assert_eq!(p.vehicles.iter().find(|v| v.number == "109").unwrap().state, "muz");
+        assert!(p.vehicles.iter().filter(|v| v.state == "zar").count() > 0);
+    }
+
+    #[test]
+    fn strips_roman_suffix_after_space() {
+        assert_eq!(strip_roman("3031 III"), "3031");
+        assert_eq!(strip_roman("71-1101"), "71-1101");
+        assert_eq!(strip_roman("12E"), "12E");
     }
 }

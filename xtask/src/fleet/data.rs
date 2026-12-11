@@ -158,6 +158,7 @@ mod tests {
             year: Some(2020),
             plate: String::new(),
             current_operator: current.into(),
+            state: "zar".into(),
         }
     }
 
