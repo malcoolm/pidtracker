@@ -138,6 +138,8 @@ pub struct PersonStats {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VehicleCount {
+    /// Dopravce: stejné číslo u jiného dopravce je jiný vůz (#40).
+    pub operator: String,
     pub vehicle: String,
     pub rides: u32,
     /// Nejnovější známá SPZ vozu v období.
@@ -249,7 +251,7 @@ fn person_stats(person: String, rides: Vec<&Ride>, all: &[Ride], period: Period,
             *operators.entry(r.operator.trim().to_string()).or_insert(0) += 1;
         }
         if !r.vehicle.trim().is_empty() {
-            *vehicles.entry(r.vehicle.trim().to_string()).or_insert(0) += 1;
+            *vehicles.entry((r.operator.trim().to_string(), r.vehicle.trim().to_string())).or_insert(0) += 1;
         }
         if !r.vehicle_type.trim().is_empty() {
             *vehicle_types.entry(r.vehicle_type.trim().to_string()).or_insert(0) += 1;
@@ -262,9 +264,10 @@ fn person_stats(person: String, rides: Vec<&Ride>, all: &[Ride], period: Period,
     // SPZ ze všech jízd vozu (i jiné osoby a mimo období) – vůz má pořád stejnou.
     let by_vehicle = by_vehicle
         .into_iter()
-        .map(|(vehicle, n)| VehicleCount {
-            plate: crate::ride::known_plate(all, &vehicle),
-            vehicle_type: crate::ride::known_type(all, &vehicle),
+        .map(|((operator, vehicle), n)| VehicleCount {
+            plate: crate::ride::known_plate(all, &operator, &vehicle),
+            vehicle_type: crate::ride::known_type(all, &operator, &vehicle),
+            operator,
             vehicle,
             rides: n,
         })
@@ -519,13 +522,28 @@ mod operator_vehicle_tests {
         let s = compute(&rides, &StatsQuery { period: Period::Month { year: 2026, month: 10 }, persons: vec![] }, &|_| None);
         let p = &s[0];
         assert_eq!(p.by_operator, vec![("DPP".into(), 3), ("ARRIVA CITY a.s.".into(), 1)]);
-        let v = |vehicle: &str, rides: u32, plate: Option<&str>| VehicleCount {
+        let v = |operator: &str, vehicle: &str, rides: u32, plate: Option<&str>| VehicleCount {
+            operator: operator.into(),
             vehicle: vehicle.into(),
             rides,
             plate: plate.map(Into::into),
             vehicle_type: None,
         };
-        assert_eq!(p.by_vehicle, vec![v("8758", 2, Some("1AB 2345")), v("1234", 1, None), v("9355", 1, None)]);
+        assert_eq!(p.by_vehicle, vec![v("DPP", "8758", 2, Some("1AB 2345")), v("", "1234", 1, None), v("DPP", "9355", 1, None)]);
+    }
+
+    #[test]
+    fn top_vehicles_grouped_by_operator_and_number() {
+        let typed = |id: &str, op: &str, t: &str| {
+            let mut r = mk(id, op, "8758", "2026-10-05T08:00:00+02:00");
+            r.vehicle_type = t.into();
+            r
+        };
+        let rides = vec![typed("1", "DPP", "Tatra T3"), typed("2", "DPP", "Tatra T3"), typed("3", "ARRIVA", "SOR NB 12")];
+        let s = compute(&rides, &StatsQuery { period: Period::Month { year: 2026, month: 10 }, persons: vec![] }, &|_| None);
+        let got: Vec<(&str, u32, Option<&str>)> =
+            s[0].by_vehicle.iter().map(|v| (v.operator.as_str(), v.rides, v.vehicle_type.as_deref())).collect();
+        assert_eq!(got, vec![("DPP", 2, Some("Tatra T3")), ("ARRIVA", 1, Some("SOR NB 12"))]);
     }
 
     #[test]

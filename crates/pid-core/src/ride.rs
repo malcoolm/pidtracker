@@ -151,30 +151,32 @@ impl Ride {
     }
 }
 
-/// SPZ vozu z nejnovější nesmazané jízdy se stejným číslem vozu, která ji má vyplněnou.
-pub fn known_plate(rides: &[Ride], vehicle: &str) -> Option<String> {
+/// Hodnota vozu z dřívějších jízd (#40): nejnovější nesmazaná jízda téhož dopravce a čísla;
+/// jinak podle samotného čísla, jen když se na hodnotě shodnou všechny jízdy (subdodávky;
+/// různé hodnoty = jiné vozy se stejným číslem).
+fn known_value(rides: &[Ride], operator: &str, vehicle: &str, value: impl Fn(&Ride) -> &str) -> Option<String> {
     let vehicle = vehicle.trim();
     if vehicle.is_empty() {
         return None;
     }
-    rides
-        .iter()
-        .filter(|r| !r.deleted && r.vehicle.trim() == vehicle && !r.license_plate.trim().is_empty())
-        .max_by_key(|r| r.board_time)
-        .map(|r| r.license_plate.trim().to_string())
+    let with_value: Vec<&Ride> =
+        rides.iter().filter(|r| !r.deleted && r.vehicle.trim() == vehicle && !value(r).trim().is_empty()).collect();
+    if let Some(r) = with_value.iter().filter(|r| r.operator.trim() == operator.trim()).max_by_key(|r| r.board_time) {
+        return Some(value(r).trim().to_string());
+    }
+    let mut values = with_value.iter().map(|r| value(r).trim());
+    let first = values.next()?;
+    values.all(|v| v == first).then(|| first.to_string())
 }
 
-/// Typ vozu z nejnovější nesmazané jízdy se stejným číslem vozu, která ho má vyplněný (#18).
-pub fn known_type(rides: &[Ride], vehicle: &str) -> Option<String> {
-    let vehicle = vehicle.trim();
-    if vehicle.is_empty() {
-        return None;
-    }
-    rides
-        .iter()
-        .filter(|r| !r.deleted && r.vehicle.trim() == vehicle && !r.vehicle_type.trim().is_empty())
-        .max_by_key(|r| r.board_time)
-        .map(|r| r.vehicle_type.trim().to_string())
+/// SPZ vozu z dřívějších jízd (viz [`known_value`]).
+pub fn known_plate(rides: &[Ride], operator: &str, vehicle: &str) -> Option<String> {
+    known_value(rides, operator, vehicle, |r| r.license_plate.as_str())
+}
+
+/// Typ vozu z dřívějších jízd (#18, viz [`known_value`]).
+pub fn known_type(rides: &[Ride], operator: &str, vehicle: &str) -> Option<String> {
+    known_value(rides, operator, vehicle, |r| r.vehicle_type.as_str())
 }
 
 /// Doplní typ a SPZ vozu (#18). Pořadí zdrojů: vozový park, pak jiné jízdy téhož vozu.
@@ -185,7 +187,7 @@ pub fn fill_vehicle_details(ride: &mut Ride, fleet: Option<&Fleet>, all: &[Ride]
     ride.vehicle_type = found
         .as_ref()
         .map(|f| f.vehicle.vehicle_type.clone())
-        .or_else(|| known_type(&others, &ride.vehicle))
+        .or_else(|| known_type(&others, &ride.operator, &ride.vehicle))
         .unwrap_or_default();
     if keep_plate && !ride.license_plate.trim().is_empty() {
         return;
@@ -194,7 +196,7 @@ pub fn fill_vehicle_details(ride: &mut Ride, fleet: Option<&Fleet>, all: &[Ride]
         .as_ref()
         .map(|f| f.vehicle.plate.trim().to_string())
         .filter(|p| !p.is_empty())
-        .or_else(|| known_plate(&others, &ride.vehicle))
+        .or_else(|| known_plate(&others, &ride.operator, &ride.vehicle))
         .unwrap_or_default();
 }
 
@@ -408,16 +410,54 @@ mod plate_tests {
             ride("3", "8758", "", "2026-10-06T08:00:00+02:00"),
             ride("4", "9355", "2CD 0000", "2026-10-07T08:00:00+02:00"),
         ];
-        assert_eq!(known_plate(&rides, " 8758 ").as_deref(), Some("1AB 2345"));
-        assert_eq!(known_plate(&rides, "1234"), None);
-        assert_eq!(known_plate(&rides, ""), None);
+        let op = rides[0].operator.clone();
+        assert_eq!(known_plate(&rides, &op, " 8758 ").as_deref(), Some("1AB 2345"));
+        assert_eq!(known_plate(&rides, &op, "1234"), None);
+        assert_eq!(known_plate(&rides, &op, ""), None);
+    }
+
+    fn typed(id: &str, operator: &str, vehicle: &str, vehicle_type: &str, start: &str) -> Ride {
+        let mut r = ride(id, vehicle, "", start);
+        r.operator = operator.into();
+        r.vehicle_type = vehicle_type.into();
+        r
+    }
+
+    #[test]
+    fn known_type_prefers_same_operator() {
+        let rides = vec![
+            typed("1", "DPP", "8758", "Tatra T3", "2026-10-01T08:00:00+02:00"),
+            typed("2", "ARRIVA", "8758", "SOR NB 12", "2026-10-05T08:00:00+02:00"),
+        ];
+        assert_eq!(known_type(&rides, "DPP", "8758").as_deref(), Some("Tatra T3"));
+        assert_eq!(known_type(&rides, "ARRIVA", "8758").as_deref(), Some("SOR NB 12"));
+    }
+
+    #[test]
+    fn known_type_other_operator_only_when_unanimous() {
+        let same = vec![
+            typed("1", "A", "8758", "SOR NB 12", "2026-10-01T08:00:00+02:00"),
+            typed("2", "B", "8758", "SOR NB 12", "2026-10-05T08:00:00+02:00"),
+        ];
+        assert_eq!(known_type(&same, "C", "8758").as_deref(), Some("SOR NB 12"));
+        let differ = vec![
+            typed("1", "A", "8758", "Tatra T3", "2026-10-01T08:00:00+02:00"),
+            typed("2", "B", "8758", "SOR NB 12", "2026-10-05T08:00:00+02:00"),
+        ];
+        assert_eq!(known_type(&differ, "C", "8758"), None);
+        let mut plated = differ.clone();
+        plated[0].license_plate = "1AB 1111".into();
+        plated[1].license_plate = "2BC 2222".into();
+        assert_eq!(known_plate(&plated, "C", "8758"), None);
+        assert_eq!(known_plate(&plated, "B", "8758").as_deref(), Some("2BC 2222"));
     }
 
     #[test]
     fn known_plate_ignores_deleted() {
         let mut deleted = ride("1", "8758", "1AB 2345", "2026-10-05T08:00:00+02:00");
         deleted.deleted = true;
-        assert_eq!(known_plate(&[deleted], "8758"), None);
+        let op = deleted.operator.clone();
+        assert_eq!(known_plate(&[deleted], &op, "8758"), None);
     }
 
 }
