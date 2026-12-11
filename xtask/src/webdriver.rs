@@ -83,7 +83,6 @@ impl Safari {
     }
 }
 
-#[expect(dead_code, reason = "použije cargo xtask e2e (#50, další commit)")]
 impl Safari {
     fn path(&self, p: &str) -> String {
         format!("/session/{}{p}", self.session)

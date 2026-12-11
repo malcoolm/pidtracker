@@ -1,6 +1,5 @@
 //! Build úlohy: `cargo xtask dist`.
 
-#[expect(dead_code, reason = "spouští cargo xtask e2e (#50, další commit)")]
 mod e2e;
 mod fleet;
 mod preview;
@@ -58,6 +57,19 @@ enum Cmd {
         #[arg(long)]
         no_data: bool,
     },
+    /// Automatické testy ve skutečném Safari nad připravenými daty (jen macOS, #50).
+    /// Bez přepínače bez jízdního řádu (testy kilometrů se přeskočí).
+    E2e {
+        /// Lokální GTFS (zip nebo rozbalená složka).
+        #[arg(long, conflicts_with_all = ["fetch_gtfs", "no_data"])]
+        gtfs: Option<PathBuf>,
+        /// Stáhnout aktuální PID GTFS.
+        #[arg(long, conflicts_with = "no_data")]
+        fetch_gtfs: bool,
+        /// Bez dat jízdního řádu (výchozí).
+        #[arg(long)]
+        no_data: bool,
+    },
     /// Všechny kontroly před commitem (#31): clippy (workspace i wasm32 `app`),
     /// `cargo deny check` a testy. Stejné kontroly běží v CI.
     Check,
@@ -73,6 +85,13 @@ fn main() -> Result<()> {
                 .with_context(|| format!("port {} je obsazený", preview::PREVIEW_ADDR))?;
             println!("\nnáhled: http://{}/  (ukončení Ctrl+C)", preview::PREVIEW_ADDR);
             preview::serve(&root().join("dist"), listener)
+        }
+        Cmd::E2e { gtfs, fetch_gtfs, no_data } => {
+            let data = if gtfs.is_none() && !fetch_gtfs { DataSource::None } else { data_source(gtfs, fetch_gtfs, no_data)? };
+            let has_timetable = !matches!(data, DataSource::None);
+            dist("/", data)?;
+            let root = root();
+            e2e::run(&root, &root.join("dist"), has_timetable)
         }
         Cmd::VozovyPark { fresh } => fleet::run(&root(), fresh),
         Cmd::Check => check(),
