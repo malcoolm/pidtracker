@@ -93,8 +93,10 @@ cargo xtask e2e --fetch-gtfs       # včetně kilometrů (--gtfs .gtfs/feed pou�
 ```
 
 - Přehled je v `target/e2e/<čas>/report.md` spolu se snímky vizuálních bodů (Vánoce,
-  Halloween, štítek linky). Snímky posoudí Claude, když ho o to požádáte.
+  Halloween, štítek linky), které jsou v přehledu označené 📷 „k posouzení“. Snímky posoudí
+  Claude, když ho o to požádáte.
 - Stejně jako `preview` přepisuje složku `dist/`.
+- Ctrl+C běh přeruší a ukončí i `safaridriver`.
 - Safari smí najednou ovládat jen jeden program. Když běží jiný (třeba Claude přes Safari),
   `e2e` to ohlásí a stačí ho zavřít.
 

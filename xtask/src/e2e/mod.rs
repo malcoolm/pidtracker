@@ -127,9 +127,10 @@ fn symbol(o: &Outcome) -> String {
     }
 }
 
-/// Řádek na konzoli: `✓ název`, `✗ název – důvod`, `– název – přeskočeno: důvod`.
-fn console_line(name: &str, o: &Outcome) -> String {
+/// Řádek na konzoli: `✓ název`, `📷 název – k posouzení`, `✗ název – důvod`, `– název – přeskočeno: důvod`.
+fn console_line(name: &str, o: &Outcome, review: bool) -> String {
     match o {
+        Outcome::Pass if review => format!("📷 {name} – k posouzení (report.md)"),
         Outcome::Pass => format!("✓ {name}"),
         Outcome::Fail(why) => format!("✗ {name} – {why}"),
         Outcome::Skip(why) => format!("– {name} – přeskočeno: {why}"),
@@ -139,8 +140,10 @@ fn console_line(name: &str, o: &Outcome) -> String {
 /// Markdown přehled: tabulka výsledků a pod ní snímky k posouzení.
 pub fn render_report(results: &[(String, Outcome, Review)]) -> String {
     let mut out = String::from("# Automatické testy v Safari\n\n| Test | Výsledek |\n|---|---|\n");
-    for (name, o, _) in results {
-        let _ = writeln!(out, "| {name} | {} |", symbol(o).replace('|', "\\|"));
+    for (name, o, review) in results {
+        // Snímek ještě nikdo neposoudil: ne ✓, ale „k posouzení“.
+        let cell = if *o == Outcome::Pass && review.is_some() { "📷 k posouzení".to_string() } else { symbol(o) };
+        let _ = writeln!(out, "| {name} | {} |", cell.replace('|', "\\|").replace(['\r', '\n'], " "));
     }
     let reviews: Vec<_> = results.iter().filter_map(|(n, _, r)| r.as_ref().map(|r| (n, r))).collect();
     if !reviews.is_empty() {
@@ -166,6 +169,13 @@ pub fn run(root: &Path, dist: &Path, has_timetable: bool) -> Result<()> {
     let now = chrono::Local::now().fixed_offset();
     let out_dir = root.join("target/e2e").join(now.format("%Y%m%d-%H%M%S").to_string());
     std::fs::create_dir_all(&out_dir)?;
+    // Ctrl+C nebo ukončení jen xtask: bez úklidu by safaridriver dál držel session Safari.
+    ctrlc::set_handler(|| {
+        crate::webdriver::kill_driver();
+        eprintln!("\npřerušeno");
+        std::process::exit(130);
+    })
+    .context("obsluha Ctrl+C")?;
     let safari = Safari::start("e2e")?;
     safari.set_window(WINDOW.0, WINDOW.1)?;
     let ctx = Ctx { safari: &safari, base, out_dir: out_dir.clone(), has_timetable, now, shot_no: Cell::new(0), review: RefCell::new(None) };
@@ -174,8 +184,9 @@ pub fn run(root: &Path, dist: &Path, has_timetable: bool) -> Result<()> {
     for (name, scenario) in scenarios::all() {
         *ctx.review.borrow_mut() = None;
         let outcome = scenario(&ctx).unwrap_or_else(|e| Outcome::Fail(format!("{e:#}")));
-        println!("{}", console_line(name, &outcome));
-        results.push((name.to_string(), outcome, ctx.review.borrow_mut().take()));
+        let review = ctx.review.borrow_mut().take();
+        println!("{}", console_line(name, &outcome, review.is_some()));
+        results.push((name.to_string(), outcome, review));
     }
     drop(safari);
     let report = out_dir.join("report.md");
@@ -199,8 +210,11 @@ mod tests {
             ("km".into(), Outcome::Skip("bez jízdního řádu".into()), None),
             ("vanoce".into(), Outcome::Pass, Some(("01-vanoce.png".into(), "I – vánoční barvy a písmo".into()))),
             ("typ".into(), Outcome::Fail("čekáno SOR".into()), None),
+            ("dlouhá".into(), Outcome::Fail("řádek 1\nřádek 2".into()), None),
         ]);
+        assert!(r.contains("řádek 1 řádek 2"), "víceřádková chyba rozbije tabulku: {r}");
         assert!(r.contains("✓") && r.contains("✗") && r.contains("přeskočeno: bez jízdního řádu"));
         assert!(r.contains("K posouzení") && r.contains("01-vanoce.png") && r.contains("I – vánoční barvy"));
+        assert!(r.contains("| vanoce | 📷 k posouzení |"), "snímek nemá být hlášen jako ✓: {r}");
     }
 }

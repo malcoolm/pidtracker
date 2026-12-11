@@ -87,9 +87,8 @@ fn historie_nacte_jizdy(ctx: &Ctx) -> Result<Outcome> {
 
 /// Posune Historii na `frac` výšky stránky a vrátí název první jízdy níž než 120 px od horního okraje.
 fn scroll_and_pick(ctx: &Ctx, frac: f64) -> Result<String> {
+    // Aplikace nemá plynulé posouvání, `scrollTo` je okamžité.
     ctx.safari.exec(&format!("window.scrollTo(0, document.documentElement.scrollHeight * {frac});"))?;
-    // Krátká pauza na dokončení posunu (není stav, na který by šlo čekat).
-    std::thread::sleep(std::time::Duration::from_millis(300));
     ctx.js_text(
         "const r = [...document.querySelectorAll('.ride-row')].find(r => r.getBoundingClientRect().top > 120);
          const t = r.querySelector('.ride-stops').textContent; r.click(); return t;",
@@ -139,8 +138,15 @@ fn historie_po_smazani_nahore(ctx: &Ctx) -> Result<Outcome> {
     ctx.click_text("Smazat jízdu")?;
     ctx.click_text("Opravdu smazat? Klepněte znovu")?;
     ctx.wait(&format!("document.querySelectorAll('.ride-row').length === {}", rides.len() - 1))?;
-    let y = ctx.js_text("return Math.round(window.scrollY)")?;
-    Ok(if y == "0" { Outcome::Pass } else { Outcome::Fail(format!("po smazání scrollY {y}, čekáno 0")) })
+    // Historie odscrolluje se zpožděním (jako po úpravě), proto sledovat posun ještě 1 s.
+    for _ in 0..10 {
+        let y = ctx.js_text("return Math.round(window.scrollY)")?;
+        if y != "0" {
+            return Ok(Outcome::Fail(format!("po smazání scrollY {y}, čekáno 0")));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Ok(Outcome::Pass)
 }
 
 /// AC: DPP 3031 je SOR NS 12 electric (v provozu), ne Karosa v dílnách.
@@ -160,6 +166,8 @@ fn typ_rucni_prezije(ctx: &Ctx) -> Result<Outcome> {
 }
 
 /// AA: změna jen čísla vozu vezme typ podle nového vozu (DPP 8002 = Mercedes-Benz Tourismo RHD).
+/// Po obnově vozového parku (`data/vozovy-park.csv`) ověř, že 8002 je u DPP pořád jediný vůz
+/// v provozu (`zar`) a jiného typu než 3031; jinak vyber jiné číslo.
 fn typ_zmena_cisla(ctx: &Ctx) -> Result<Outcome> {
     ctx.open_history(&seed::feature_rides(ctx.now, None))?;
     open_ride(ctx, "Dejvická")?;
@@ -191,6 +199,11 @@ fn typ_bez_cisla(ctx: &Ctx) -> Result<Outcome> {
 /// AC: číslo vozu jen z mezer se chová jako bez čísla (žádné „vůz  ·“).
 fn cislo_z_mezer(ctx: &Ctx) -> Result<Outcome> {
     ctx.open_history(&seed::feature_rides(ctx.now, None))?;
+    // Kontrola, že se údaje o voze vůbec vykreslují (jinak by test prošel naprázdno).
+    let with_number = row_text(ctx, "Dejvická")?;
+    if !with_number.contains("vůz 3031") {
+        return Ok(Outcome::Fail(format!("u jízdy s číslem chybí „vůz 3031“: „{}“", with_number.trim())));
+    }
     let row = row_text(ctx, "Anděl")?;
     Ok(if row.contains("vůz") { Outcome::Fail(format!("řádek obsahuje „vůz“: „{}“", row.trim())) } else { Outcome::Pass })
 }
@@ -213,17 +226,15 @@ fn my_kpis(ctx: &Ctx) -> Result<(String, String, String)> {
     Ok((s(0), s(1), s(2)))
 }
 
-/// Klepne a počká, až se karta „Já“ změní (přepočet období).
-fn stats_step(ctx: &Ctx, button: &str) -> Result<(String, String, String)> {
-    let before = my_kpis(ctx).ok();
+/// Klepne a počká, až karta „Já“ ukáže `expected` jízd (přepočet období); vrátí její hodnoty,
+/// i když se počtu nedočká (test pak ohlásí rozdíl).
+fn stats_step(ctx: &Ctx, button: &str, expected: &str) -> Result<(String, String, String)> {
     ctx.click_text(button)?;
-    for _ in 0..30 {
-        let now = my_kpis(ctx)?;
-        if Some(&now) != before.as_ref() {
-            return Ok(now);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    let e = js_str(expected);
+    let _ = ctx.wait(&format!(
+        "(() => {{ const c = [...document.querySelectorAll('.stats-grid .card')].find(c => c.querySelector('h3').textContent === 'Já');
+           return c && c.querySelector('.kpis > div strong').textContent === {e}; }})()"
+    ));
     my_kpis(ctx)
 }
 
@@ -251,7 +262,7 @@ fn statistiky_sklonovani(ctx: &Ctx) -> Result<Outcome> {
     ];
     let mut problems = Vec::new();
     for (what, button, n, word) in steps {
-        let got = stats_step(ctx, button)?;
+        let got = stats_step(ctx, button, n)?;
         if got.0 != n || got.1 != word {
             problems.push(format!("{what}: „{} {}“, čekáno „{n} {word}“", got.0, got.1));
         }
@@ -278,8 +289,8 @@ fn statistiky_km(ctx: &Ctx) -> Result<Outcome> {
         return Ok(Outcome::Skip("bez jízdního řádu (spusť s --fetch-gtfs)".into()));
     }
     open_stats(ctx, true)?;
-    let _ = stats_step(ctx, "Týden");
-    let (_, _, km) = stats_step(ctx, "‹")?;
+    stats_step(ctx, "Týden", "1")?;
+    let (_, _, km) = stats_step(ctx, "‹", "3")?;
     Ok(match check_km_label(&km) {
         Ok(v) if (3.0..=7.0).contains(&v) => Outcome::Pass,
         Ok(_) => Outcome::Fail(format!("minulý týden „{km}“, čekáno 3–7 km (22 Malovanka → Národní třída)")),
@@ -292,7 +303,8 @@ const SEASON_OFF: &str = "!document.documentElement.classList.contains('vanoce')
 
 /// Y: odškrtnutí sezónního vzhledu se uloží a vydrží obnovení; v sezóně se vzhled hned vypne a vrátí.
 fn vzhled_prepinac(ctx: &Ctx) -> Result<Outcome> {
-    let in_season = season_today(ctx.now.date_naive());
+    // Sezóna podle pražského data jako v aplikaci, ne podle času Macu.
+    let in_season = season_today(ctx.now.with_timezone(&pid_core::time::TZ).date_naive());
     ctx.open("")?;
     ctx.menu("Nastavení")?;
     ctx.wait(SEASON_CHECKBOX)?;
@@ -360,7 +372,7 @@ fn snimek_halloween(ctx: &Ctx) -> Result<Outcome> {
     history_shot(ctx, "?halloween=1", "halloween", "I – `?halloween=1`: tmavý halloweenský vzhled, pavouk, 🎃; bez sněhu a bez vánočních obrázků.")
 }
 
-/// M: číslo linky uprostřed štítku (běžný vzhled).
+/// M: číslo linky uprostřed štítku (vzhled podle dnešního data, v sezóně tedy sezónní).
 fn snimek_stitek_linky(ctx: &Ctx) -> Result<Outcome> {
     history_shot(ctx, "", "stitek-linky", "M – v Historii je číslo linky (22) ve štítku vodorovně i svisle uprostřed.")
 }

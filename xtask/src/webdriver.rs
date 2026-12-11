@@ -16,6 +16,17 @@ pub struct Safari {
     session: String,
 }
 
+/// PID běžícího `safaridriver` (0 = žádný), aby ho šlo ukončit i z obsluhy Ctrl+C / SIGTERM.
+static DRIVER_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Ukončí běžící `safaridriver` (tím skončí i session Safari); volá se při přerušení.
+pub fn kill_driver() {
+    let pid = DRIVER_PID.swap(0, std::sync::atomic::Ordering::SeqCst);
+    if pid != 0 {
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+}
+
 const ENABLE_HINT: &str = "Zapni v Safari: Nastavení → Pro pokročilé → Zobrazit funkce pro vývojáře; \
 menu Vývojář → Povolit vzdálenou automatizaci (nebo jednou spusť `safaridriver --enable`).";
 
@@ -32,6 +43,7 @@ impl Safari {
             .stderr(Stdio::null())
             .spawn()
             .context("spuštění safaridriver")?;
+        DRIVER_PID.store(child.id(), std::sync::atomic::Ordering::SeqCst);
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(120)))
@@ -150,12 +162,15 @@ pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Rada k chybě založení session: obsazené Safari, jinak nepovolená automatizace.
+/// Rada k chybě založení session: obsazené Safari, nepovolená automatizace, jinak obecná.
 pub fn classify_session_error(msg: &str) -> &'static str {
-    if msg.contains("already paired") {
+    let lower = msg.to_lowercase();
+    if lower.contains("already paired") {
         "Safari už ovládá jiný program (jiná WebDriver session) – zavři ho a spusť znovu."
-    } else {
+    } else if lower.contains("remote automation") || lower.contains("automation") && lower.contains("enable") {
         ENABLE_HINT
+    } else {
+        "safaridriver neodpověděl, jak čekáme – zkus to znovu; pokud se to opakuje, zavři Safari."
     }
 }
 
@@ -164,6 +179,7 @@ impl Drop for Safari {
         if !self.session.is_empty() {
             let _ = self.call("DELETE", &format!("/session/{}", self.session), None);
         }
+        DRIVER_PID.store(0, std::sync::atomic::Ordering::SeqCst);
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -185,5 +201,6 @@ mod tests {
     fn classify_session_error_busy_vs_disabled() {
         assert!(classify_session_error("Could not create a session: The Safari instance is already paired with another WebDriver session.").contains("jiný program"));
         assert!(classify_session_error("You must enable 'Allow remote automation'").contains("Povolit vzdálenou automatizaci"));
+        assert!(!classify_session_error("POST /session: connection reset").contains("Povolit vzdálenou automatizaci"));
     }
 }

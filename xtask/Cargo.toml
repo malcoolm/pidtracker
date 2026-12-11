@@ -14,7 +14,7 @@ gtfs-prep = { path = "../crates/gtfs-prep" }
 pid-core = { path = "../crates/pid-core" }
 scraper = "0.29"
 csv = "1"
-ctrlc = "3"
+ctrlc = { version = "3", features = ["termination"] }
 ureq = { version = "3", default-features = false, features = ["json"] }
 serde.workspace = true
 

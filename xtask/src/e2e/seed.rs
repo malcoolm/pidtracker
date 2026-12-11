@@ -10,7 +10,8 @@ pub const ME: &str = "tester@example.com";
 pub const DPP: &str = "Dopravní podnik hl. m. Prahy, akciová společnost";
 
 /// Tramvaj 22 Malovanka (nástupiště A) → Národní třída (A) v jízdním řádu PID, asi 5 km
-/// (GTFS `routes.txt` / `stops.txt`, ověřeno na spoji 22 z 11. 12. 2026).
+/// (GTFS `routes.txt` / `stops.txt`, ověřeno na spoji 22 z 11. 12. 2026). Když test kilometrů
+/// selže po změně jízdního řádu, najdi nová id v `.gtfs/feed/stops.txt` a `stop_times.txt`.
 pub fn km_ride() -> KmRide {
     KmRide { route_id: "L22".into(), board_stop_id: "U362Z1P".into(), alight_stop_id: "U539Z1P".into() }
 }
