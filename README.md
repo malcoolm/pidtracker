@@ -36,38 +36,49 @@ Dokumentace:
 | `crates/pid-core` | Čistá logika s testy: formát a dotazy jízdního řádu, vyhledávání spojení (RAPTOR), GTFS-Realtime (zpoždění, poloha vozů, mimořádnosti), model jízdy, řádky tabulky, slučování synchronizace, statistiky |
 | `crates/gtfs-prep` | CLI/knihovna: PID GTFS → kompaktní `timetable-<verze>.pidt` (~1,3 MB, formát PIDT3 s pěšími přestupy) + `manifest.json` |
 | `crates/app` | Leptos (CSR) PWA kompilovaná do WebAssembly; service worker `public/sw.js` |
-| `xtask` | `cargo xtask check` – všechny kontroly před commitem; `cargo xtask dist` – sestaví složku `dist/` pro GitHub Pages; `cargo xtask vozovy-park` – stáhne vozový park (viz Data) |
+| `xtask` | Vývojové příkazy pro všechny OS: `check` – kontroly před commitem; `serve` – vývojový server; `preview` – sestavení s daty a lokální server; `dist` – složka `dist/` pro GitHub Pages; `vozovy-park` – stáhne vozový park (jen macOS, viz Data) |
 
 ## Prerekvizity
 
-```powershell
-rustup target add wasm32-unknown-unknown
+Vývoj funguje stejně na macOS, Linuxu i Windows (#43); všechny vývojové úkoly jsou příkazy
+`cargo xtask`, bez shellových skriptů.
+
+1. **Rust** přes [rustup](https://rustup.rs). Verzi i cíl `wasm32-unknown-unknown` si cargo vezme
+   z `rust-toolchain.toml` samo.
+   - **Windows:** navíc *Visual Studio Build Tools* s volbou „Desktop development with C++“
+     (rustup na ni při instalaci upozorní).
+   - **macOS:** Xcode Command Line Tools (`xcode-select --install`), pokud ještě nejsou.
+2. Nástroje (jednou):
+
+```
 cargo install trunk --locked
 cargo install cargo-deny --version 0.22.3 --locked   # stejná verze jako v CI
 ```
 
+3. **Google Client ID** pro přihlášení (viz [`docs/setup-google.md`](docs/setup-google.md)):
+   zapište ho do souboru `.google-client-id` v kořeni repa (je v `.gitignore`), nebo nastavte
+   proměnnou `PIDTRACKER_GOOGLE_CLIENT_ID`. Bez něj aplikace běží, jen bez přihlášení Googlem.
+
 ## Vývoj
 
-```powershell
-# všechny kontroly před commitem: clippy (i wasm32), cargo deny (zranitelnosti, licence, původ), testy
-cargo xtask check
-
-# testy (vše kromě UI)
-cargo test --workspace --exclude app
-
-# lokální sestavení s daty a test v prohlížeči
-$env:PIDTRACKER_GOOGLE_CLIENT_ID = "…apps.googleusercontent.com"
-cargo xtask dist --public-url / --fetch-gtfs      # nebo --gtfs .gtfs/feed (už stažené)
-python -m http.server 8090 --bind 127.0.0.1 --directory dist
-# → http://127.0.0.1:8090/
+```
+cargo xtask check                    # všechny kontroly před commitem: clippy (i wasm32), cargo deny, testy
+cargo xtask serve                    # vývojový server http://localhost:8080, obnoví se po uložení
+cargo xtask preview --fetch-gtfs     # sestavení s daty + server http://127.0.0.1:8090
+cargo xtask dist --fetch-gtfs        # jen sestavení do dist/ (výchozí --public-url /)
+cargo test --workspace --exclude app # jen testy (vše kromě UI)
 ```
 
-V Git Bash pište `MSYS_NO_PATHCONV=1 cargo xtask dist --public-url / …`, jinak Git Bash
-přepíše `/` na cestu `C:/Program Files/Git/`.
+- `serve` sestavuje jen aplikaci: odjezdy a vyhledávání spojení jsou bez jízdního řádu a typy
+  vozů se neukážou. Pro práci s daty použijte `preview` (`--gtfs .gtfs/feed` použije už stažené
+  GTFS, `--no-data` sestaví bez jízdního řádu).
+- `serve` i `preview` zapisují do stejné složky `dist/`; po `serve` spusťte `preview` znovu.
+- Kontroly běží i v CI: brána nasazení na Linuxu, workflow „Kontroly na všech OS“ na Windows
+  a macOS (u pull requestů, každé pondělí a ručně).
 
 Kontrola dat jízdního řádu:
 
-```powershell
+```
 cargo run -p gtfs-prep --release -- --fetch --out target/data --probe "Náměstí Míru"
 ```
 
@@ -105,7 +116,8 @@ ručně: `gh workflow run release.yml -f tag=v0.5.0`.
   s datem stažení), převodní tabulka dopravce z GTFS → `iddopravce` webu v
   `data/vozovy-park-dopravci.csv` (nového dopravce PID doplnit ručně). Build z nich
   vyrobí `dist/data/vozovy-park.json`.
-  - Obnova zhruba jednou měsíčně, na Macu: `cargo xtask vozovy-park` (~1 h, Safari, stránka
+  - Obnova zhruba jednou měsíčně, **jen na Macu** (potřebuje Safari kvůli ochraně webu; na jiném
+    OS se nespouští, data jsou v repu): `cargo xtask vozovy-park` (~1 h, Safari, stránka
     za 30 s; přerušený běh naváže z `.vozovy-park-cache/`, `--fresh` stáhne vše znovu), pak
     commit obou souborů. Jednou je potřeba zapnout v Safari *Vývojář → Povolit vzdálenou
     automatizaci*. Pauzu mezi stránkami nezkracovat a ochranu webu neobcházet.

@@ -31,8 +31,8 @@ nastavení na 10–15 minut.
 2. Application type: **Web application**, název `PID Tracker web`.
 3. **Authorized JavaScript origins** – přidejte:
    - `https://<uživatel>.github.io` (adresa GitHub Pages, **bez** `/pidtracker` na konci)
-   - `http://localhost:8080` (lokální vývoj, `trunk serve`)
-   - `http://127.0.0.1:8090` (lokální test sestavené složky `dist`)
+   - `http://localhost:8080` (lokální vývoj, `cargo xtask serve`)
+   - `http://127.0.0.1:8090` (lokální náhled s daty, `cargo xtask preview`)
 4. **Create** a zkopírujte **Client ID** (končí `.apps.googleusercontent.com`).
    Client ID není tajný údaj – je vidět v kódu stránky.
 
@@ -41,8 +41,10 @@ nastavení na 10–15 minut.
 - **GitHub:** Settings → Secrets and variables → Actions → **Variables** →
   `GOOGLE_CLIENT_ID` = zkopírované Client ID. Pak spusťte workflow znovu
   (Actions → Build & deploy → Run workflow).
-- **Lokálně (PowerShell):** `$env:PIDTRACKER_GOOGLE_CLIENT_ID = "…apps.googleusercontent.com"`
-  před `trunk serve` nebo `cargo xtask dist`.
+- **Lokálně (všechny OS):** uložte Client ID do souboru `.google-client-id` v kořeni repa
+  (jeden řádek; soubor je v `.gitignore`). Příkazy `cargo xtask serve`, `preview` i `dist` ho
+  načtou samy. Přednost má proměnná prostředí `PIDTRACKER_GOOGLE_CLIENT_ID`, je-li nastavená
+  (tak ho dostává i CI).
 
 ## 5. Tabulka
 

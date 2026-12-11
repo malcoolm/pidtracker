@@ -7,4 +7,5 @@
   (conventional commits, odkaz na issue `(#n)`, uzavření `(closes #n)`).
 - Práce přímo na `main`, bez větví.
 - Vývoj běží na macOS a nemá být vázaný na konkrétní OS (#43): nástroje a závislosti musí jít
-  sestavit i na Linuxu a Windows. Na Windows v Git Bash: `MSYS_NO_PATHCONV=1 cargo xtask dist --public-url / …`.
+  sestavit i na Linuxu a Windows (hlídá workflow „Kontroly na všech OS“). Vývojové úkoly patří
+  do `cargo xtask` (`check`, `serve`, `preview`, `dist`), ne do shellových skriptů.
