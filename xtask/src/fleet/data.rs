@@ -132,6 +132,7 @@ pub fn to_fleet_file(rows: &[FleetRow], operators: &[OperatorRow], downloaded: &
                     vehicle_type: r.vehicle_type.clone(),
                     year: r.year,
                     plate: r.plate.clone(),
+                    state: String::new(),
                 })
             })
             .collect(),

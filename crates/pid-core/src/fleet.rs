@@ -31,12 +31,29 @@ pub struct FleetVehicle {
     pub vehicle_type: String,
     pub year: Option<u16>,
     pub plate: String,
+    /// Kód stavu ze seznam-autobusu.cz ([`STATE_IN_SERVICE`] = provozní); prázdný u starších dat.
+    #[serde(default)]
+    pub state: String,
+}
+
+/// Kód stavu „provozní“.
+pub const STATE_IN_SERVICE: &str = "zar";
+
+/// Který z vozů se stejným dopravcem a číslem předvolit (#40): provozní před ostatními,
+/// mezi nimi nejnovější. Shoda na prvním místě = žádný (lepší nic než špatný údaj).
+pub fn preferred(candidates: &[&FleetVehicle]) -> Option<usize> {
+    let key = |v: &FleetVehicle| (v.state == STATE_IN_SERVICE, v.year.unwrap_or(0));
+    let best = candidates.iter().map(|v| key(v)).max()?;
+    let mut top = candidates.iter().enumerate().filter(|(_, v)| key(v) == best).map(|(i, _)| i);
+    let first = top.next();
+    if top.next().is_some() { None } else { first }
 }
 
 /// Vozový park s indexy pro vyhledání vozu.
 pub struct Fleet {
     file: FleetFile,
-    exact: HashMap<(String, String), usize>,
+    /// `None` = víc vozů téhož dopravce s tímto číslem a žádný předvolený ([`preferred`]).
+    exact: HashMap<(String, String), Option<usize>>,
     /// `Some(i)` = číslo má jediný vůz, `None` = víc vozů (nejednoznačné).
     by_number: HashMap<String, Option<usize>>,
 }
@@ -48,15 +65,29 @@ pub struct FoundVehicle<'a> {
 
 impl Fleet {
     pub fn new(file: FleetFile) -> Self {
-        let mut exact = HashMap::new();
+        let mut groups: HashMap<(String, String), Vec<usize>> = HashMap::new();
         let mut by_number: HashMap<String, Option<usize>> = HashMap::new();
         for (i, v) in file.vehicles.iter().enumerate() {
             let Some(op) = file.operators.get(usize::from(v.operator)) else { continue };
             let number = v.number.trim().to_string();
-            exact.insert((op.gtfs_name.trim().to_string(), number.clone()), i);
+            groups.entry((op.gtfs_name.trim().to_string(), number.clone())).or_default().push(i);
             by_number.entry(number).and_modify(|e| *e = None).or_insert(Some(i));
         }
+        let exact = groups
+            .into_iter()
+            .map(|(key, idx)| {
+                let candidates: Vec<&FleetVehicle> = idx.iter().map(|&i| &file.vehicles[i]).collect();
+                (key, preferred(&candidates).map(|k| idx[k]))
+            })
+            .collect();
         Fleet { file, exact, by_number }
+    }
+
+    /// Dvojice (dopravce, číslo), u kterých se nepředvolí žádný vůz.
+    pub fn ambiguous(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = self.exact.iter().filter(|(_, v)| v.is_none()).map(|(k, _)| k.clone()).collect();
+        out.sort();
+        out
     }
 
     pub fn downloaded(&self) -> &str {
@@ -70,11 +101,11 @@ impl Fleet {
         if number.is_empty() {
             return None;
         }
-        let i = self
-            .exact
-            .get(&(operator.trim().to_string(), number.to_string()))
-            .copied()
-            .or_else(|| self.by_number.get(number).copied().flatten())?;
+        // Nejednoznačná dvojice dopravce + číslo už nehledá podle samotného čísla (to by bylo také nejednoznačné).
+        let i = match self.exact.get(&(operator.trim().to_string(), number.to_string())) {
+            Some(found) => (*found)?,
+            None => self.by_number.get(number).copied().flatten()?,
+        };
         let vehicle = &self.file.vehicles[i];
         Some(FoundVehicle { vehicle, operator: &self.file.operators[usize::from(vehicle.operator)] })
     }
@@ -201,6 +232,7 @@ mod tests {
             vehicle_type: t.into(),
             year: Some(y),
             plate: p.into(),
+            state: String::new(),
         };
         FleetFile {
             downloaded: "2026-12-10".into(),
@@ -309,5 +341,59 @@ mod tests {
     fn fleet_file_json_roundtrip() {
         let json = serde_json::to_string(&file()).unwrap();
         assert_eq!(serde_json::from_str::<FleetFile>(&json).unwrap(), file());
+    }
+
+    fn veh(number: &str, vehicle_type: &str, year: Option<u16>, state: &str) -> FleetVehicle {
+        FleetVehicle { operator: 0, number: number.into(), vehicle_type: vehicle_type.into(), year, plate: String::new(), state: state.into() }
+    }
+
+    #[test]
+    fn prefers_in_service_then_newest() {
+        // DPP 3031: provozní SOR před Karosou v dílnách, i kdyby byla Karosa novější.
+        let a = veh("3031", "Karosa C 734", Some(2026), "dilny");
+        let b = veh("3031", "SOR NS 12 electric", Some(2025), "zar");
+        assert_eq!(preferred(&[&a, &b]), Some(1));
+        // Oba provozní: autobus 2011 před metrem 1989.
+        let bus = veh("3674", "SOR NB 12", Some(2011), "zar");
+        let metro = veh("3674", "81-71M", Some(1989), "zar");
+        assert_eq!(preferred(&[&metro, &bus]), Some(1));
+        assert_eq!(preferred(&[&bus]), Some(0));
+    }
+
+    #[test]
+    fn tie_gives_nothing() {
+        let a = veh("05", "Iveco Crossway", Some(2017), "zar");
+        let b = veh("05", "Iveco Crossway", Some(2017), "zar");
+        assert_eq!(preferred(&[&a, &b]), None);
+        assert_eq!(preferred(&[]), None);
+    }
+
+    #[test]
+    fn without_state_falls_back_to_year() {
+        let a = veh("109", "Ringhoffer", Some(1901), "");
+        let b = veh("109", "SOR TNS 18", Some(2022), "");
+        assert_eq!(preferred(&[&a, &b]), Some(1));
+    }
+
+    #[test]
+    fn vehicle_without_state_deserializes() {
+        let v: FleetVehicle =
+            serde_json::from_str(r#"{"operator":0,"number":"1","vehicle_type":"T","year":null,"plate":""}"#).unwrap();
+        assert_eq!(v.state, "");
+    }
+
+    #[test]
+    fn find_uses_preferred_and_lists_ambiguous() {
+        let mut f = file();
+        f.vehicles = vec![
+            veh("109", "Ringhoffer", Some(1901), "muz"),
+            veh("109", "SOR TNS 18", Some(2022), "zar"),
+            veh("05", "Iveco Crossway", Some(2017), "zar"),
+            veh("05", "Iveco Crossway", Some(2017), "zar"),
+        ];
+        let f = Fleet::new(f);
+        assert_eq!(f.find(DPP, "109").unwrap().vehicle.vehicle_type, "SOR TNS 18");
+        assert!(f.find(DPP, "05").is_none());
+        assert_eq!(f.ambiguous(), vec![(DPP.to_string(), "05".to_string())]);
     }
 }
