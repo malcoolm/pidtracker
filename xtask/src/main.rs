@@ -219,11 +219,27 @@ fn google_client_id(env: Option<String>, file: Option<String>) -> Option<String>
     })
 }
 
+/// Text souboru v UTF-8 (i s BOM) nebo UTF-16 s BOM (PowerShell `>`); BOM se odstraní.
+fn decode_text(bytes: &[u8]) -> Option<String> {
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => String::from_utf16(&rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()).ok(),
+        [0xFE, 0xFF, rest @ ..] => String::from_utf16(&rest.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect::<Vec<_>>()).ok(),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),
+        _ => String::from_utf8(bytes.to_vec()).ok(),
+    }
+}
+
 /// Client ID pro sestavení aplikace; bez něj upozorní, že přihlášení Googlem nepůjde.
 fn client_id_for(root: &Path) -> Option<String> {
     let id = google_client_id(
         std::env::var("PIDTRACKER_GOOGLE_CLIENT_ID").ok(),
-        std::fs::read_to_string(root.join(CLIENT_ID_FILE)).ok(),
+        std::fs::read(root.join(CLIENT_ID_FILE)).ok().and_then(|b| {
+            let text = decode_text(&b);
+            if text.is_none() {
+                println!("upozornění: {CLIENT_ID_FILE} nejde přečíst jako text (UTF-8 nebo UTF-16)");
+            }
+            text
+        }),
     );
     if id.is_none() {
         println!("upozornění: chybí Google Client ID (PIDTRACKER_GOOGLE_CLIENT_ID nebo {CLIENT_ID_FILE}) – přihlášení Googlem nebude fungovat");
@@ -423,5 +439,15 @@ mod tests {
         assert_eq!(google_client_id(Some("  ".into()), Some("file.apps\n# komentář".into())).as_deref(), Some("file.apps"));
         assert_eq!(google_client_id(None, Some("\n".into())), None);
         assert_eq!(google_client_id(None, None), None);
+    }
+
+    #[test]
+    fn client_id_file_in_utf16_or_with_bom() {
+        // PowerShell 5.1 `>` zapisuje UTF-16LE s BOM, PowerShell 7 může přidat UTF-8 BOM.
+        let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("id.apps\r\n".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        assert_eq!(decode_text(&utf16).as_deref(), Some("id.apps\r\n"));
+        let bom = [&[0xEF, 0xBB, 0xBF][..], b"id.apps\n"].concat();
+        assert_eq!(google_client_id(None, decode_text(&bom)).as_deref(), Some("id.apps"));
+        assert_eq!(decode_text(b"id.apps").as_deref(), Some("id.apps"));
     }
 }
