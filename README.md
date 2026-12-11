@@ -73,6 +73,9 @@ cargo test --workspace --exclude app # jen testy (vše kromě UI)
   vozů se neukážou. Pro práci s daty použijte `preview` (`--gtfs .gtfs/feed` použije už stažené
   GTFS, `--no-data` sestaví bez jízdního řádu).
 - `serve` i `preview` zapisují do stejné složky `dist/`; po `serve` spusťte `preview` znovu.
+- Windows, Git Bash: výchozí `--public-url /` funguje, ale ručně zadanou cestu začínající `/`
+  (např. `--public-url /pidtracker/`) Git Bash přepíše na cestu Windows – před příkaz dejte
+  `MSYS_NO_PATHCONV=1`, nebo použijte PowerShell či cmd.
 - Kontroly běží i v CI: brána nasazení na Linuxu, workflow „Kontroly na všech OS“ na Windows
   a macOS (u pull requestů, každé pondělí a ručně).
 

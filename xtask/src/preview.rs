@@ -8,6 +8,11 @@ use anyhow::Result;
 /// Adresa náhledu (`cargo xtask preview`).
 pub const PREVIEW_ADDR: &str = "127.0.0.1:8090";
 
+/// Jak dlouho čekat na požadavek (prohlížeč otevírá spojení do zásoby a nic nepošle).
+pub const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Největší přijatý požadavek (řádek a hlavičky).
+pub const MAX_REQUEST: usize = 16 * 1024;
+
 /// `%2e` → `.`; neplatná sekvence = `None`.
 fn percent_decode(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
@@ -16,6 +21,9 @@ fn percent_decode(s: &str) -> Option<String> {
     while i < bytes.len() {
         if bytes[i] == b'%' {
             let hex = s.get(i + 1..i + 3)?;
+            if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
             out.push(u8::from_str_radix(hex, 16).ok()?);
             i += 3;
         } else {
@@ -66,41 +74,73 @@ pub fn content_type(path: &Path) -> &'static str {
     }
 }
 
-fn respond(mut stream: std::net::TcpStream, dist: &Path) -> std::io::Result<()> {
-    use std::io::{BufRead, BufReader, Write};
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut request = String::new();
-    reader.read_line(&mut request)?;
-    // Zbytek hlaviček přečíst, ať klient nedostane reset spojení.
-    let mut line = String::new();
-    while reader.read_line(&mut line)? > 2 {
-        line.clear();
+/// Přečte řádek požadavku a hlavičky (do prázdného řádku); `Err` = vypršel čas nebo je požadavek moc dlouhý.
+fn read_head(stream: &mut std::net::TcpStream) -> Result<String, &'static str> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match stream.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => head.push(byte[0]),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                return Err("408 Request Timeout");
+            }
+            Err(_) => break,
+        }
+        if head.ends_with(b"\r\n\r\n") || head.ends_with(b"\n\n") {
+            break;
+        }
+        if head.len() > MAX_REQUEST {
+            return Err("431 Request Header Fields Too Large");
+        }
     }
-    let mut parts = request.split_whitespace();
+    Ok(String::from_utf8_lossy(&head).into_owned())
+}
+
+fn respond(mut stream: std::net::TcpStream, dist: &Path, timeout: std::time::Duration) -> std::io::Result<()> {
+    use std::io::Write;
+    stream.set_read_timeout(Some(timeout))?;
+    let head = read_head(&mut stream);
+    let request = head.as_deref().unwrap_or("");
+    let mut parts = request.lines().next().unwrap_or("").split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or("/"));
-    let (status, ctype, body) = match (method, resolve(dist, target)) {
-        ("GET" | "HEAD", Some(f)) => ("200 OK", content_type(&f), std::fs::read(&f)?),
-        ("GET" | "HEAD", None) => ("404 Not Found", "text/plain; charset=utf-8", b"nenalezeno".to_vec()),
-        _ => ("405 Method Not Allowed", "text/plain; charset=utf-8", Vec::new()),
+    let text = "text/plain; charset=utf-8";
+    let (status, ctype, body, allow) = match (&head, method, resolve(dist, target)) {
+        (Err(status), _, _) => (*status, text, Vec::new(), false),
+        (Ok(_), "", _) => return Ok(()), // spojení zavřené bez požadavku
+        (Ok(_), "GET" | "HEAD", Some(f)) => ("200 OK", content_type(&f), std::fs::read(&f)?, false),
+        (Ok(_), "GET" | "HEAD", None) => ("404 Not Found", text, b"nenalezeno".to_vec(), false),
+        (Ok(_), _, _) => ("405 Method Not Allowed", text, Vec::new(), true),
     };
+    let allow = if allow { "Allow: GET, HEAD\r\n" } else { "" };
     write!(
         stream,
-        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\n{allow}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     )?;
     if method != "HEAD" {
         stream.write_all(&body)?;
     }
-    stream.flush()
+    stream.flush()?;
+    // Korektní zavření: nepřečtená data od klienta by jinak způsobila reset a klient by o odpověď přišel.
+    stream.shutdown(std::net::Shutdown::Write)?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
+    let _ = std::io::copy(&mut std::io::Read::take(&mut stream, 1024 * 1024), &mut std::io::sink());
+    Ok(())
 }
 
 /// Obsluhuje požadavky na soubory z `dist/` (každé spojení ve vlastním vlákně), dokud neskončí proces.
 pub fn serve(dist: &Path, listener: TcpListener) -> Result<()> {
+    serve_with(dist, listener, READ_TIMEOUT)
+}
+
+fn serve_with(dist: &Path, listener: TcpListener, timeout: std::time::Duration) -> Result<()> {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let dist = dist.to_path_buf();
         std::thread::spawn(move || {
-            let _ = respond(stream, &dist);
+            let _ = respond(stream, &dist, timeout);
         });
     }
     Ok(())
@@ -165,6 +205,59 @@ mod tests {
         assert!(get(addr, "/").contains("<html>PID</html>"));
         assert!(get(addr, "/neni").starts_with("HTTP/1.1 404"));
         assert!(get(addr, "/../Cargo.toml").starts_with("HTTP/1.1 404"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn percent_decode_needs_two_hex_digits() {
+        assert_eq!(percent_decode("%2e%2E").as_deref(), Some(".."));
+        assert_eq!(percent_decode("%+e"), None);
+        assert_eq!(percent_decode("%e"), None);
+    }
+
+    fn raw(addr: std::net::SocketAddr, request: &[u8]) -> String {
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        let _ = s.write_all(request);
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    fn start(timeout: std::time::Duration) -> (std::net::SocketAddr, PathBuf) {
+        let d = dist();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let root = d.clone();
+        std::thread::spawn(move || serve_with(&root, listener, timeout));
+        (addr, d)
+    }
+
+    #[test]
+    fn other_methods_get_405_with_allow() {
+        let (addr, d) = start(READ_TIMEOUT);
+        let r = raw(addr, b"POST / HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert!(r.starts_with("HTTP/1.1 405") && r.contains("Allow: GET, HEAD"), "{r}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn oversized_request_is_rejected() {
+        let (addr, d) = start(READ_TIMEOUT);
+        let mut req = b"GET /".to_vec();
+        req.extend(std::iter::repeat_n(b'a', MAX_REQUEST + 10));
+        let r = raw(addr, &req);
+        assert!(r.starts_with("HTTP/1.1 431"), "{}", &r[..r.len().min(80)]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn silent_connection_is_closed_after_timeout() {
+        let (addr, d) = start(std::time::Duration::from_millis(200));
+        let started = std::time::Instant::now();
+        let r = raw(addr, b"");
+        assert!(started.elapsed() < std::time::Duration::from_secs(3), "spojení nezavřeno včas");
+        assert!(r.is_empty() || r.starts_with("HTTP/1.1 408"), "{r}");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
