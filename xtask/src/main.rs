@@ -1,6 +1,7 @@
 //! Build úlohy: `cargo xtask dist`.
 
 mod fleet;
+mod preview;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -39,6 +40,21 @@ enum Cmd {
         #[arg(long)]
         fresh: bool,
     },
+    /// Vývojový server (trunk) na http://localhost:8080 s automatickým obnovením stránky;
+    /// bez dat jízdního řádu a vozového parku (ty přidává `preview`).
+    Serve,
+    /// Sestaví aplikaci s daty (jako `dist`) a spustí lokální server na http://127.0.0.1:8090.
+    Preview {
+        /// Lokální GTFS (zip nebo rozbalená složka).
+        #[arg(long, conflicts_with_all = ["fetch_gtfs", "no_data"])]
+        gtfs: Option<PathBuf>,
+        /// Stáhnout aktuální PID GTFS.
+        #[arg(long, conflicts_with = "no_data")]
+        fetch_gtfs: bool,
+        /// Bez dat jízdního řádu.
+        #[arg(long)]
+        no_data: bool,
+    },
     /// Všechny kontroly před commitem (#31): clippy (workspace i wasm32 `app`),
     /// `cargo deny check` a testy. Stejné kontroly běží v CI.
     Check,
@@ -46,14 +62,14 @@ enum Cmd {
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
-        Cmd::Dist { public_url, gtfs, fetch_gtfs, no_data } => {
-            let data = match (gtfs, fetch_gtfs, no_data) {
-                (Some(p), _, _) => DataSource::Local(p),
-                (None, true, _) => DataSource::Fetch,
-                (None, false, true) => DataSource::None,
-                (None, false, false) => bail!("zadej --gtfs <cesta>, --fetch-gtfs nebo --no-data"),
-            };
-            dist(&public_url, data)
+        Cmd::Dist { public_url, gtfs, fetch_gtfs, no_data } => dist(&public_url, data_source(gtfs, fetch_gtfs, no_data)?),
+        Cmd::Serve => serve(),
+        Cmd::Preview { gtfs, fetch_gtfs, no_data } => {
+            dist("/", data_source(gtfs, fetch_gtfs, no_data)?)?;
+            let listener = std::net::TcpListener::bind(preview::PREVIEW_ADDR)
+                .with_context(|| format!("port {} je obsazený", preview::PREVIEW_ADDR))?;
+            println!("\nnáhled: http://{}/  (ukončení Ctrl+C)", preview::PREVIEW_ADDR);
+            preview::serve(&root().join("dist"), listener)
         }
         Cmd::VozovyPark { fresh } => fleet::run(&root(), fresh),
         Cmd::Check => check(),
@@ -166,6 +182,30 @@ fn seasonal_icons(date: chrono::NaiveDate) -> Option<&'static str> {
         Season::Halloween => HALLOWEEN_ICONS,
         Season::Vanoce => VANOCE_ICONS,
     })
+}
+
+fn data_source(gtfs: Option<PathBuf>, fetch_gtfs: bool, no_data: bool) -> Result<DataSource> {
+    Ok(match (gtfs, fetch_gtfs, no_data) {
+        (Some(p), _, _) => DataSource::Local(p),
+        (None, true, _) => DataSource::Fetch,
+        (None, false, true) => DataSource::None,
+        (None, false, false) => bail!("zadej --gtfs <cesta>, --fetch-gtfs nebo --no-data"),
+    })
+}
+
+/// `trunk serve` ve `crates/app` (port z `Trunk.toml`) s Google Client ID.
+fn serve() -> Result<()> {
+    let root = root();
+    let mut trunk = Command::new("trunk");
+    trunk.arg("serve").current_dir(root.join("crates/app"));
+    if let Some(id) = client_id_for(&root) {
+        trunk.env("PIDTRACKER_GOOGLE_CLIENT_ID", id);
+    }
+    let status = trunk.status().context("spuštění trunk (nainstaluj: cargo install trunk --locked)")?;
+    if !status.success() {
+        bail!("trunk serve skončil chybou");
+    }
+    Ok(())
 }
 
 /// Neverzovaný soubor s Google Client ID v kořeni repa (alternativa k proměnné prostředí).
