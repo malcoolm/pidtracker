@@ -58,6 +58,9 @@ fn ride(id: &str, board: DateTime<FixedOffset>, from: &str, to: &str, route: &st
     }
 }
 
+/// Dopravce s nejednoznačným číslem 8851 (#48).
+pub const ARRIVA_CITY: &str = "ARRIVA CITY a.s.";
+
 /// Druhý dopravce s vozem 8002 (u DPP je 8002 Mercedes-Benz Tourismo RHD, tady Iveco Crossway
 /// LE LINE 12M). Po obnově vozového parku ověř, že oba vozy jsou pořád v provozu (`zar`).
 pub const EKOSERVIS: &str = "EKOSERVIS TRANSPEED, a.s.";
@@ -86,20 +89,22 @@ pub fn vehicle_rides(now: DateTime<FixedOffset>) -> Vec<Ride> {
 /// Autobusové jízdy DPP pro výběr vozu (#48), předevčírem dopoledne, bez ručního typu a SPZ:
 /// `c5002` (5002 = provozní SOR NB 18 `7AC 3380` a historická Tatra T1 z roku 1952) a `c4117`
 /// (4117 = Iveco Streetway 12M v dílnách a provozní metro Siemens M1A.1). Po obnově vozového
-/// parku ověř, že obě čísla mají pořád tyto dvojice vozů.
+/// parku ověř, že obě čísla mají pořád tyto dvojice vozů. `c8851` (ARRIVA CITY 8851 = dva provozní
+/// autobusy z roku 2014, bez předvolby) – po obnově ověř, že je číslo pořád nejednoznačné
+/// (výpis `cargo xtask vozovy-park`).
 pub fn choice_rides(now: DateTime<FixedOffset>) -> Vec<Ride> {
     let base = (now - Duration::days(2))
         .date_naive()
         .and_hms_opt(9, 0, 0)
         .and_then(|t| t.and_local_timezone(*now.offset()).single())
         .expect("platný čas");
-    [("c5002", "Náměstí Míru", "5002"), ("c4117", "Muzeum", "4117")]
+    [("c5002", "Náměstí Míru", "5002", DPP), ("c4117", "Muzeum", "4117", DPP), ("c8851", "Hostivař", "8851", ARRIVA_CITY)]
         .iter()
         .enumerate()
-        .map(|(i, (id, from, vehicle))| {
+        .map(|(i, (id, from, vehicle, operator))| {
             let mut r = ride(id, base + Duration::hours(i as i64), from, "Cíl", "135", 3);
             r.vehicle = (*vehicle).into();
-            r.operator = DPP.into();
+            r.operator = (*operator).into();
             r
         })
         .collect()
@@ -299,8 +304,9 @@ mod tests {
     #[test]
     fn choice_rides_are_dpp_buses_without_type() {
         let r = choice_rides(now());
-        assert_eq!(r.iter().map(|x| x.vehicle.as_str()).collect::<Vec<_>>(), ["5002", "4117"]);
-        assert!(r.iter().all(|x| x.operator == DPP && x.route_type == Some(3) && x.vehicle_type.is_empty() && x.license_plate.is_empty()));
+        assert_eq!(r.iter().map(|x| x.vehicle.as_str()).collect::<Vec<_>>(), ["5002", "4117", "8851"]);
+        assert_eq!(r[2].operator, ARRIVA_CITY);
+        assert!(r.iter().all(|x| x.route_type == Some(3) && x.vehicle_type.is_empty() && x.license_plate.is_empty()));
         assert!(r.iter().all(|x| x.board_time < now()));
     }
 

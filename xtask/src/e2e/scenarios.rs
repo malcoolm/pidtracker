@@ -27,6 +27,7 @@ pub fn all() -> Vec<(&'static str, Scenario)> {
         ("vyber_vozu_historicky", vyber_vozu_historicky),
         ("vyber_vozu_zmena_cisla", vyber_vozu_zmena_cisla),
         ("predvolba_podle_druhu", predvolba_podle_druhu),
+        ("vyber_vozu_bez_predvolby", vyber_vozu_bez_predvolby),
         ("statistiky_vozy_dvou_dopravcu", statistiky_vozy_dvou_dopravcu),
         ("statistiky_sklonovani", statistiky_sklonovani),
         ("statistiky_km", statistiky_km),
@@ -325,6 +326,22 @@ fn vyber_vozu_zmena_cisla(ctx: &Ctx) -> Result<Outcome> {
     Ok(expect_contains(&row, "Tatra T1 (1952)"))
 }
 
+/// #48: bez předvolby (dva rovnocenné vozy) nabídka ukazuje „— vyberte —“ a první vůz jde vybrat.
+fn vyber_vozu_bez_predvolby(ctx: &Ctx) -> Result<Outcome> {
+    ctx.open_history(&seed::choice_rides(ctx.now))?;
+    open_ride(ctx, "Hostivař")?;
+    let select = "(() => { const l = [...document.querySelectorAll('label')].find(x => x.firstChild && x.firstChild.textContent.trim() === 'Který vůz?'); return l && l.querySelector('select'); })()";
+    ctx.wait(select).map_err(|_| anyhow::anyhow!("nabídka „Který vůz?“ není"))?;
+    let shown = ctx.js_text(&format!("const s = {select}; return s.options[s.selectedIndex].textContent"))?;
+    if shown != "— vyberte —" {
+        return Ok(Outcome::Fail(format!("bez předvolby nabídka ukazuje „{shown}“")));
+    }
+    let first = ctx.js_text(&format!("return {select}.options[1].textContent"))?;
+    let first_type = first.split(" (").next().unwrap_or_default().to_string();
+    choose_vehicle(ctx, &first)?;
+    Ok(expect_contains(&ctx.js_text(&format!("return {TYPE_VALUE}"))?, &first_type))
+}
+
 /// #48: autobusová jízda s číslem, které má i metro, ukazuje autobus.
 fn predvolba_podle_druhu(ctx: &Ctx) -> Result<Outcome> {
     ctx.open_history(&seed::choice_rides(ctx.now))?;
@@ -333,7 +350,16 @@ fn predvolba_podle_druhu(ctx: &Ctx) -> Result<Outcome> {
     if row.contains("Siemens") {
         return Ok(Outcome::Fail(format!("autobusová jízda ukazuje metro: „{}“", row.trim())));
     }
-    Ok(expect_contains(&row, "Iveco Streetway 12M"))
+    if let o @ Outcome::Fail(_) = expect_contains(&row, "Iveco Streetway 12M") {
+        return Ok(o);
+    }
+    // Nabídka v úpravě ukazuje předvolený vůz (hodnota nastavená až s volbami).
+    open_ride(ctx, "Muzeum")?;
+    let shown = ctx.js_text(
+        "const l = [...document.querySelectorAll('label')].find(x => x.firstChild && x.firstChild.textContent.trim() === 'Který vůz?');
+         const s = l && l.querySelector('select'); return s ? s.options[s.selectedIndex].textContent : '';",
+    )?;
+    Ok(expect_contains(&shown, "Iveco Streetway 12M"))
 }
 
 /// Odregistruje service worker a smaže jeho cache (stav jako před první návštěvou nové verze).

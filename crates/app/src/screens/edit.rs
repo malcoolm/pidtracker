@@ -262,7 +262,10 @@ pub fn Edit(id: String) -> impl IntoView {
             </label>
             <Show when=move || !choices.get().is_empty()>
                 <label>"Který vůz?"
-                    <select on:change=move |ev| {
+                    // Hodnota přes vlastnost, ne atribut `selected`: volba, kterou uživatel vybral, atribut ignoruje.
+                    // Bez předvolby (rovnocenné vozy) je vidět „— vyberte —“, ne první vůz (#48).
+                    <select prop:value=move || choices.get().iter().position(|c| c.selected).map(|i| i.to_string()).unwrap_or_default()
+                        on:change=move |ev| {
                         let Ok(i) = event_target_value(&ev).parse::<usize>() else { return };
                         let Some(c) = choices.get_untracked().get(i).cloned() else { return };
                         type_touched.set(true);
@@ -270,8 +273,9 @@ pub fn Edit(id: String) -> impl IntoView {
                         plate.set(c.plate.clone());
                         chosen.set(Some((vehicle.get_untracked().trim().to_string(), operator.get_untracked().trim().to_string(), c.vehicle_type, c.plate)));
                     }>
+                        <option value="" disabled=true>"— vyberte —"</option>
                         {move || choices.get().into_iter().enumerate().map(|(i, c)| view! {
-                            <option value=i.to_string() selected=c.selected>{c.label}</option>
+                            <option value=i.to_string()>{c.label}</option>
                         }).collect_view()}
                     </select>
                 </label>
