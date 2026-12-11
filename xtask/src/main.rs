@@ -2,6 +2,7 @@
 
 mod fleet;
 mod preview;
+mod webdriver;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

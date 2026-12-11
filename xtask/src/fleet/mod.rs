@@ -1,6 +1,5 @@
 pub mod parse;
 pub mod data;
-pub mod webdriver;
 
 use std::path::Path;
 
@@ -96,7 +95,7 @@ fn page_url(site_id: u32, page: u32) -> String {
 
 /// Stahuje pomalu přes Safari; `None` = Safari zatím nespuštěné (vše z cache).
 struct Downloader {
-    safari: Option<webdriver::Safari>,
+    safari: Option<crate::webdriver::Safari>,
     last: Option<std::time::Instant>,
 }
 
@@ -106,7 +105,7 @@ impl Downloader {
             sleep_interruptible(PAGE_DELAY.saturating_sub(last.elapsed()), &INTERRUPTED)?;
         }
         if self.safari.is_none() {
-            self.safari = Some(webdriver::Safari::start()?);
+            self.safari = Some(crate::webdriver::Safari::start("vozovy-park")?);
         }
         let safari = self.safari.as_ref().expect("právě spuštěno");
         check_interrupted(&INTERRUPTED)?;
