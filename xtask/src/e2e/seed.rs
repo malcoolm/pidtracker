@@ -6,6 +6,9 @@ use pid_core::ride::{Ride, RideStatus};
 /// Přihlášený uživatel v testech (bez tokenu: aplikace nikdy nesynchronizuje s Googlem).
 pub const ME: &str = "tester@example.com";
 
+/// Název DPP v jízdním řádu PID (převod na vozový park přes `data/vozovy-park-dopravci.csv`).
+pub const DPP: &str = "Dopravní podnik hl. m. Prahy, akciová společnost";
+
 /// Jízda tramvají 22 Malovanka → Národní třída s GTFS id z jízdního řádu PID (kilometry, R).
 pub struct KmRide {
     pub route_id: String,
@@ -69,7 +72,7 @@ pub fn feature_rides(now: DateTime<FixedOffset>, km_ride: Option<KmRide>) -> Vec
     let week_ago = now - Duration::days(7);
     let mut v3031 = ride("v3031", now - Duration::minutes(30), "Dejvická", "Bořislavka", "107", 3);
     v3031.vehicle = "3031".into();
-    v3031.operator = "DPP".into();
+    v3031.operator = DPP.into();
     let mut tatra = ride("tatra", week_ago, "Palmovka", "Florenc", "8", 0);
     tatra.vehicle_type = "Tatra T3".into();
     let mut spaces = ride("spaces", week_ago - Duration::hours(1), "Anděl", "Smíchovské nádraží", "12", 0);
@@ -135,7 +138,7 @@ mod tests {
     #[test]
     fn feature_rides_cover_checkpoints() {
         let r = feature_rides(now(), None);
-        assert!(r.iter().any(|x| x.vehicle == "3031" && x.operator == "DPP"));
+        assert!(r.iter().any(|x| x.vehicle == "3031" && x.operator == DPP));
         assert!(r.iter().any(|x| x.vehicle.is_empty() && x.vehicle_type == "Tatra T3"));
         assert!(r.iter().any(|x| x.vehicle == "   "));
         assert!(r.len() >= 5);
