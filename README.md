@@ -34,7 +34,7 @@ Dokumentace:
 | Crate | Účel |
 |---|---|
 | `crates/pid-core` | Čistá logika s testy: formát a dotazy jízdního řádu, vyhledávání spojení (RAPTOR), GTFS-Realtime (zpoždění, poloha vozů, mimořádnosti), model jízdy, řádky tabulky, slučování synchronizace, statistiky |
-| `crates/gtfs-prep` | CLI/knihovna: PID GTFS → kompaktní `timetable-<verze>.pidt` (~1,3 MB, formát PIDT3 s pěšími přestupy) + `manifest.json` |
+| `crates/gtfs-prep` | CLI/knihovna: PID GTFS → kompaktní `timetable-<verze>.pidt` (~1,5 MB, formát PIDT3 s pěšími přestupy) + `manifest.json` |
 | `crates/app` | Leptos (CSR) PWA kompilovaná do WebAssembly; service worker `public/sw.js` |
 | `xtask` | Vývojové příkazy pro všechny OS: `check` – kontroly před commitem; `serve` – vývojový server; `preview` – sestavení s daty a lokální server; `dist` – složka `dist/` pro GitHub Pages; `e2e` – automatické testy v Safari (jen macOS); `perf` – hlídání rychlosti (jen macOS); `vozovy-park` – stáhne vozový park (jen macOS, viz Data) |
 

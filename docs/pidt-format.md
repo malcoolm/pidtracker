@@ -2,7 +2,7 @@
 
 Aplikace pracuje offline nad kompaktním jízdním řádem, který `gtfs-prep` předpočítá z
 [PID GTFS](https://data.pid.cz/PID_GTFS.zip). Soubor `timetable-<verze>.pidt` má
-~1,3 MB (limit `gtfs-prep` je 15 MB); celé GTFS má desítky MB a `shapes.txt` sám 144 MB.
+~1,5 MB (limit `gtfs-prep` je 15 MB); celé GTFS má desítky MB a `shapes.txt` sám 144 MB.
 
 Zdrojový kód:
 

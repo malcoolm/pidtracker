@@ -150,6 +150,9 @@ untouched texts are kept.
 
 - Fleet download pace: `docs/licence.md` says 30 s per page, `xtask/src/fleet/mod.rs` says never below 20 s. The deck
   says "slowly" without a number.
+- Timetable size: docs, README and the deck said ~1.3 MB; the build of 13 Dec 2026 writes 1,571,815 B (1.5 MB).
+  Corrected to ~1.5 MB in the deck, `README.md` and `docs/pidt-format.md`. The ~1.3 MB of the trip updates feed
+  (a different file) is unchanged; the specs keep their original figures as a record.
 
 ## Gaps and checks
 
