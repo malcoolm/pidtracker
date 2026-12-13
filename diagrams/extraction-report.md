@@ -160,3 +160,21 @@ untouched texts are kept.
 - Browser check not done: the Safari tab stayed in the background and its timers were throttled. Open the file and
   press **E → Check**.
 - Hero pillars and the "Why it is built this way" step were not changed (still true).
+
+---
+
+# Update 2026-12-13: Czech
+
+The whole deck is in Czech (`meta.language: cs` in all four diagrams, `language: cs` and a lasting `comments` rule in
+`diagram.config.yaml`). Ids, sources, layout and structure are unchanged.
+
+- Content translated diagram by diagram; project terms follow `docs/proces.md` and the app (Start, Výstup, Hotovo,
+  Přestoupit, správce produktu, kontrolní bod…). File, command, feed and product names stay as they are.
+- UI: `settings.labels` in Czech at the top level and per diagram (type-specific `inside`, `outside`, `area`,
+  `tourHint`). Strings the engine does not expose as labels stay English: zoom buttons, the ⋯ menu ("More: edit,
+  export", "Download a copy to share"), the diagram switcher tooltip and the editor.
+- Roadmap is "Plán" with phases TEĎ / DÁL / POZDĚJI; numbers use the decimal comma (1,5 MB), dates Czech format.
+- Fixed while translating: the ride sheet has 30 columns (one text still said 28).
+- Shortened to fit: zone "2 · Cesta", boxes "Zastávka výstupu", "Počítač", "Story s termínem", "Aktualizace aplikace",
+  "Týdenní data" and a few subtitles and edge labels.
+- `check.mjs`: 0 errors, 0 warnings in all four diagrams. Browser check not done (open the file, E → Check).

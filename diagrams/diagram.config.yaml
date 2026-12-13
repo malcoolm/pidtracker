@@ -6,7 +6,7 @@ version: 2
 # ---------------------------------------------------------------- shared by every diagram in the file
 project:
   name: "PID Tracker"
-  subtitle: "App overview"
+  subtitle: "Přehled aplikace"
   maturity: partly-built
   one_liner: "PID Tracker is personal tracker of Prague transport commutes ... with schedule and route as bonus"
 
@@ -89,7 +89,7 @@ diagrams:
         - customers
       goal: "Understand how the platform is built and run, and why each technology was chosen"
       tone: technical
-      language: en
+      language: cs
     sources: {}
     map:
       detail: medium
@@ -149,7 +149,7 @@ diagrams:
         - engineers
       goal: "Understand how the platform is built and run, and why each technology was chosen"
       tone: technical
-      language: en
+      language: cs
     sources: {}
     map:
       detail: medium
@@ -209,7 +209,7 @@ diagrams:
         - engineers
       goal: "Understand how the platform is built and run, and why each technology was chosen"
       tone: technical
-      language: en
+      language: cs
     sources: {}
     map:
       detail: medium
@@ -269,7 +269,7 @@ diagrams:
         - architects
       goal: "Understand what the platform does and the technology underneath it"
       tone: executive
-      language: en
+      language: cs
     sources: {}
     map:
       detail: medium
@@ -318,4 +318,4 @@ diagrams:
       custom: []
     comments: ""
 
-comments: ""
+comments: "Write everything in Czech, including the UI labels (settings.labels). Keep file, command and technology names (cargo xtask, GTFS-RT, IndexedDB, trip_updates.pb) and product names untranslated. Use the project terms from docs/proces.md."
