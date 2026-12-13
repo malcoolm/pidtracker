@@ -112,3 +112,48 @@ Connection evidence (connections have no `sources` field):
 - Browser check (Chrome): the screen in this environment was only 1024×538, so the 1600×950 check wasn't possible.
   Text fit was checked; four labels the browser flagged were shortened. Tour card coverage and zoom levels could not be
   judged at that size: open the file on a normal screen and press **E → Check**.
+
+---
+
+# Update 2026-12-13 (v0.6.0 → v0.13.0)
+
+Mode `update`: only what changed in the sources since 2026-11-24 (122 commits); ids, structure, personas and the
+untouched texts are kept.
+
+## Sources read
+
+- `git log` 4f8da71..HEAD, `Cargo.toml` (0.13.0), `docs/proces.md` (diff), `docs/licence.md`,
+  `.github/workflows/{checks,deploy,audit,os-checks}.yml`, `data/vozovy-park*.csv`, `data/vozovy-park.meta.json`.
+- New specs: `2026-11-27-{sdilena-poloha-vozu,plynuly-pohyb-vozu,vuz-na-trase}`, `2026-12-10-{typ-vozu-spz,vzhled-vybava-typ,bezpecny-kod}`,
+  `2026-12-11-{vyber-vozu,automaticke-testy,hlidani-rychlosti,vyvoj-nezavisly-na-os}` (headings and summaries).
+- Code: `crates/app/src/{positions,fleet_loader}.rs`, refresh constants in `screens/{board,trip,search,home}.rs`,
+  `crates/pid-core/src/{fleet,sheet,realtime}.rs`, `xtask/src/{fleet,e2e,perf}/`.
+- GitHub Project "PID Tracker" (items and README, 13 Dec 2026) for the roadmap.
+
+## What changed
+
+- **All diagrams:** MVP = v0.13.0; roadmap rebuilt: NOW = Sprint 4 (#44–#47, #54, #52), NEXT = backlog #53, #55,
+  LATER unchanged (items re-linked); open questions + "Fleet data by hand".
+- **Platform:** new boxes `vtype` (vehicle type, choice #48) and `fleetsrc` (fleet list); `vehicle`, `plate`, `inprog`
+  (next 3 stops, equipment), `tripdetail` (vehicle on the line, smooth estimate, stale after 2/10 min), `history`,
+  `stats` (distance, types), `vpfeed` (shared, 20 s) updated; zone `j4` text; row height 380 → 460.
+- **Architecture:** new `fleet` (core), `safari` (e2e, perf, fleet download), `seznam` (zone `pidopen` renamed
+  "Outside data"); `trip`, `realtime`, `statscore`, `rows` (30 columns A–AD), `actions` (checks gate, audit, OS checks),
+  `xtask` (check, serve, preview) updated; rows 540/150 → 620/230.
+- **Data flow:** new fleet stream `fleetsrc` → `fleetcsv` → `fleetjson` → `rideform` (edge group `fleet`, in the
+  Deployment tab); `fetch` (20 s / 60 s / 15 s / 5 min), `tripv`, `rideform`, `statsu`, `ridestab` updated.
+- **Process:** new `smallfix` (small fix lane), `e2e` (browser tests count for checkpoints), `audit` (daily audit,
+  Dependabot); `sprint` (may close early, Rust bump), `tests` → `cargo xtask check`, `deploy`, `check`, `tag`
+  (releases mid-sprint), `actions` updated; three tour steps rewritten; row 380 → 460, GitHub boxes moved down 80 px.
+
+## Conflicts
+
+- Fleet download pace: `docs/licence.md` says 30 s per page, `xtask/src/fleet/mod.rs` says never below 20 s. The deck
+  says "slowly" without a number.
+
+## Gaps and checks
+
+- `node tools/check.mjs diagrams/index.html`: 0 errors, 0 warnings in all four diagrams.
+- Browser check not done: the Safari tab stayed in the background and its timers were throttled. Open the file and
+  press **E → Check**.
+- Hero pillars and the "Why it is built this way" step were not changed (still true).
